@@ -74,7 +74,7 @@ Bu dosya her oturumda otomatik yüklenir. **Yeni kod yazarken veya mevcut kodu d
 ## Hassas Veri (KVKK/SPK)
 
 1. Kullanıcı kişisel verisi (ad, soyad, e-posta, departman) yalnızca yasal amaç için tutuluyor. Yeni bir kişisel veri alanı eklerken gerekçesini schema comment olarak yaz.
-2. Silme (`DELETE /admin/users/:id`) veri anonimleştirmesi mi cascade mi olduğunu netleştir. Şu an cascade değil — `refreshTokens` ve `auditLogs` bağlı; audit'in kaybolmaması için `SetNull` tercih edilir.
+2. Kullanıcı ayrılışı = **Devret ve Pasifleştir** (`POST /admin/users/:id/offboard`, `user-offboarding.service.ts`): açık işler devralana geçer, kullanıcı pasifleşir, denetim izi kullanıcıya bağlı kalır. Kalıcı silme (`DELETE /admin/users/:id`) yalnız hiç geçmişi olmayan kullanıcıya. Kullanıcıya bağlı YENİ bir alan eklersen `OFFBOARD_CATEGORIES` (açık işse) veya `historyRefs`'e (geçmişse) ekle.
 3. Kişisel veri **URL parametresine** veya **loglara açık** yazılmamalı. E-postayı `entityId` olarak kullanma; cuid kullan.
 
 ## SIEM & İzlenebilirlik

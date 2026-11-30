@@ -4,11 +4,12 @@ import { useState, useEffect, useMemo } from 'react';
 import api from '@/lib/api';
 import {
     PageShell, PageHeader, Button, KpiCard, KpiGrid,
-    AdvancedFilterPanel, DataTable, StatusBadge, Modal, ConfirmDialog,
+    AdvancedFilterPanel, DataTable, StatusBadge, Modal,
 } from '@/components/ui';
 import type { ColumnDef, AdvancedFilterField } from '@/components/ui';
 import { useToast } from '@/components/ui/Toast';
 import { LdapUserImport } from '@/components/admin/LdapUserImport';
+import { OffboardUserModal } from '@/components/admin/OffboardUserModal';
 
 interface User {
     id: string;
@@ -46,6 +47,8 @@ const roleLabels: Record<string, string> = {
     RISK_CONTROL_MANAGER: 'Risk ve İK Yöneticisi',
     AUDITOR: 'Denetçi',
     AUDITEE: 'Denetlenen',
+    RISK_ANALYST: 'Risk Analisti',
+    VIEWER: 'Görüntüleyici',
 };
 
 const inputCls = 'w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-100 focus:border-blue-400 transition-all';
@@ -69,7 +72,6 @@ export default function UsersPage() {
     const [createMode, setCreateMode] = useState<'LOCAL' | 'LDAP'>('LOCAL');
     const [editingUser, setEditingUser] = useState<User | null>(null);
     const [deletingUser, setDeletingUser] = useState<User | null>(null);
-    const [deleting, setDeleting] = useState(false);
     const [formData, setFormData] = useState({
         email: '',
         password: '',
@@ -94,10 +96,9 @@ export default function UsersPage() {
                 api.request<Directorate[]>('/directorates'),
             ]);
             setUsers(usersRes);
-            // Filter only active roles (4 new roles)
-            const activeRoles = rolesRes.filter(r =>
-                ['SYSTEM_ADMIN', 'RISK_CONTROL_MANAGER', 'AUDITOR', 'AUDITEE'].includes(r.name)
-            );
+            // Atanabilir roller: eski IKS_* rolleri hariç tümü. Önceden RISK_ANALYST ve VIEWER listede
+            // yoktu — bu rollerdeki kullanıcı düzenlenince rol alanı boş görünüyordu (Rol Yönetimi ile tutarsız).
+            const activeRoles = rolesRes.filter(r => !r.name.startsWith('IKS_'));
             setRoles(activeRoles);
             setDirectorates(directoratesRes.filter(d => d.isActive));
         } catch (error) {
@@ -183,21 +184,6 @@ export default function UsersPage() {
         }
     };
 
-    const handleDeleteUser = async () => {
-        if (!deletingUser) return;
-        setDeleting(true);
-        try {
-            await api.request(`/admin/users/${deletingUser.id}`, { method: 'DELETE' });
-            setDeletingUser(null);
-            success('Silindi', 'Kullanıcı silindi.');
-            loadData();
-        } catch (error) {
-            console.error('Failed to delete user:', error);
-            showError('Hata', 'Kullanıcı silinemedi. İlişkili kayıtlar olabilir.');
-        } finally {
-            setDeleting(false);
-        }
-    };
 
     const handlePasswordReset = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -358,7 +344,7 @@ export default function UsersPage() {
                     <button
                         onClick={() => setDeletingUser(u)}
                         className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                        title="Sil" aria-label="Sil"
+                        title="Devret ve pasifleştir / sil" aria-label="Devret ve pasifleştir / sil"
                     >
                         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
@@ -646,17 +632,19 @@ export default function UsersPage() {
                 </form>
             </Modal>
 
-            {/* Delete Confirm */}
-            <ConfirmDialog
-                open={!!deletingUser}
-                onClose={() => setDeletingUser(null)}
-                onConfirm={handleDeleteUser}
-                title="Kullanıcıyı Sil"
-                message={`"${deletingUser ? `${deletingUser.firstName} ${deletingUser.lastName}` : ''}" kullanıcısını silmek istediğinize emin misiniz?`}
-                confirmLabel="Sil"
-                variant="danger"
-                loading={deleting}
-            />
+            {/* Kullanıcı ayrılışı: açık işleri devret + pasifleştir (kalıcı silme yalnız geçmişsiz kullanıcıya) */}
+            {deletingUser && (
+                <OffboardUserModal
+                    user={deletingUser}
+                    candidates={users.filter(u => u.isActive).map(u => ({
+                        id: u.id, name: `${u.firstName} ${u.lastName}`.trim(), roleLabel: roleLabels[u.role.name] || u.role.name,
+                        // Yönetici ve admin üstte önerilir.
+                        priority: u.role.name === 'RISK_CONTROL_MANAGER' ? 0 : u.role.name === 'SYSTEM_ADMIN' ? 1 : 2,
+                    }))}
+                    onClose={() => setDeletingUser(null)}
+                    onDone={() => { setDeletingUser(null); loadData(); }}
+                />
+            )}
         </PageShell>
     );
 }

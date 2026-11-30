@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
-import { isKnownPermission, LEGACY_PERMISSION_MAP, PERMISSION_CATALOG, PERMISSION_GROUPS } from '../../common/permissions/permission-catalog';
+import { isKnownPermission, withPrerequisites, LEGACY_PERMISSION_MAP, PERMISSION_CATALOG, PERMISSION_GROUPS } from '../../common/permissions/permission-catalog';
 import { Prisma } from '@prisma/client';
 import { AuditLogQueryDto } from './dto/audit-log-query.dto';
 import { PrismaService } from '../../prisma';
@@ -266,12 +266,14 @@ export class AdminService {
         permissions: string[];
     }, userId: string) {
         this.assertKnownPermissions(data.permissions);
+        const pre = withPrerequisites(data.permissions);
+        data = { ...data, permissions: pre.permissions };
         return this.prisma.$transaction(async (tx) => {
             const role = await tx.role.create({ data });
             await tx.auditLog.create({
                 data: {
                     userId, action: 'ROLE_CREATE', entityType: 'Role', entityId: role.id,
-                    newValue: { name: role.name, permissions: role.permissions },
+                    newValue: { name: role.name, permissions: role.permissions, ...(pre.added.length ? { autoAdded: pre.added } : {}) },
                 },
             });
             return role;
@@ -288,10 +290,13 @@ export class AdminService {
         userId: string,
     ) {
         const before = await this.prisma.role.findUnique({ where: { id } });
-        if (!before) throw new NotFoundException('Role not found');
+        if (!before) throw new NotFoundException('Rol bulunamadı');
+        let autoAdded: string[] = [];
         if (data.permissions !== undefined) {
             this.assertKnownPermissions(data.permissions, before.permissions);
-            data = { ...data, permissions: [...new Set(data.permissions)] };
+            const pre = withPrerequisites([...new Set(data.permissions)]);
+            data = { ...data, permissions: pre.permissions };
+            autoAdded = pre.added;
         }
         return this.prisma.$transaction(async (tx) => {
             const role = await tx.role.update({ where: { id }, data });
@@ -301,10 +306,10 @@ export class AdminService {
                     action: data.permissions !== undefined ? 'PERMISSION_CHANGE' : 'ROLE_UPDATE',
                     entityType: 'Role', entityId: id,
                     oldValue: { name: before.name, permissions: before.permissions },
-                    newValue: { name: role.name, permissions: role.permissions },
+                    newValue: { name: role.name, permissions: role.permissions, ...(autoAdded.length ? { autoAdded } : {}) },
                 },
             });
-            return role;
+            return autoAdded.length ? { ...role, autoAdded } : role;
         });
     }
 

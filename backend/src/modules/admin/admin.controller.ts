@@ -21,6 +21,8 @@ import {
     UpdateParameterDto, UpdateRiskCategoryDto, UpdateSystemOptionDto,
 } from './dto/admin-user.dto';
 import { SiemConfigDto } from '../../common/dto/misc-bodies.dto';
+import { OffboardUserDto } from './dto/offboard-user.dto';
+import { UserOffboardingService } from './user-offboarding.service';
 
 @ApiTags('Admin')
 @ApiBearerAuth('JWT-Auth')
@@ -28,7 +30,7 @@ import { SiemConfigDto } from '../../common/dto/misc-bodies.dto';
 @UseGuards(RolesGuard)
 @Roles('SYSTEM_ADMIN')
 export class AdminController {
-    constructor(private adminService: AdminService) { }
+    constructor(private adminService: AdminService, private offboarding: UserOffboardingService) { }
 
     // Users
     // Tam kullanıcı kaydı (e-posta, LDAP DN/kullanıcı adı, bağlantı) yalnız sistem yöneticisine (CLAUDE.md: /admin/*
@@ -91,6 +93,22 @@ export class AdminController {
         @CurrentUser() user: { id: string },
     ) {
         return this.adminService.setUserDirectorates(id, body.directorateIds ?? [], user.id);
+    }
+
+    // ── Kullanıcı ayrılışı: açık işleri devret + pasifleştir (kalıcı silme yalnız geçmişsiz kullanıcıya) ──
+    @Post('users/:id/offboard-preview')
+    async offboardPreview(@Param('id') id: string, @Body() body: OffboardUserDto) {
+        return this.offboarding.plan(id, body.targetUserId, body.overrides);
+    }
+
+    @Post('users/:id/offboard')
+    async offboardUser(@Param('id') id: string, @Body() body: OffboardUserDto, @CurrentUser('id') actorId: string) {
+        return this.offboarding.offboard(id, actorId, body);
+    }
+
+    @Delete('users/:id')
+    async deleteUser(@Param('id') id: string, @CurrentUser('id') actorId: string) {
+        return this.offboarding.hardDelete(id, actorId);
     }
 
     @Post('users/:id/reset-password')

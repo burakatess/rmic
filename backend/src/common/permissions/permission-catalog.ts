@@ -137,3 +137,26 @@ export const LEGACY_PERMISSION_MAP: Record<string, { target: string | null; equi
 export function describePermission(key: string): PermissionDef | undefined {
     return PERMISSION_CATALOG.find(p => p.key === key);
 }
+
+/**
+ * Bağımlı izinler: bir izin, menüsü/modülü açılmadan işe yaramıyorsa ön koşulu otomatik eklenir.
+ * Örn. `risk:sim:transfer` verilen ama `risk:view` almayan rol Risk Yönetimi menüsünü (ve
+ * simülasyon/aktarım taleplerini) hiç göremiyordu — "yetkili görünüp hiçbir şey görmeyen" kullanıcı.
+ * Rol kaydedilirken uygulanır; eklenenler denetim kaydında ayrıca listelenir.
+ */
+export const PERMISSION_PREREQUISITES: { when: (key: string) => boolean; requires: string }[] = [
+    { when: k => k.startsWith('risk:sim:') || k === 'risk:directorate:change', requires: 'risk:view' },
+];
+
+/** İzin listesine eksik ön koşulları ekler; `added` = otomatik eklenenler. `*` / `risk:*` zaten kapsar. */
+export function withPrerequisites(perms: readonly string[]): { permissions: string[]; added: string[] } {
+    const set = new Set(perms);
+    const added: string[] = [];
+    const covers = (req: string) => set.has('*') || set.has(req) || set.has(`${req.split(':')[0]}:*`);
+    for (const p of perms) {
+        for (const rule of PERMISSION_PREREQUISITES) {
+            if (rule.when(p) && !covers(rule.requires)) { set.add(rule.requires); added.push(rule.requires); }
+        }
+    }
+    return { permissions: [...set], added };
+}

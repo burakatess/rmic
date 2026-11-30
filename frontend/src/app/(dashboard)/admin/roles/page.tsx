@@ -131,16 +131,20 @@ export default function RolesPage() {
         if (!selectedRole) return;
         setSaving(true);
         try {
-            await api.request(`/admin/roles/${selectedRole.id}`, {
+            const saved = await api.request<Role & { autoAdded?: string[] }>(`/admin/roles/${selectedRole.id}`, {
                 method: 'PUT',
                 body: { permissions: editedPermissions }
             });
-            // Update local state
+            // Sunucu bağımlı izinleri (ör. simülasyon → risk:view) otomatik ekleyebilir; kaydedilen listeyi esas al.
+            const finalPerms = Array.isArray(saved?.permissions) ? saved.permissions : editedPermissions;
             setRoles(roles.map(r =>
-                r.id === selectedRole.id ? { ...r, permissions: editedPermissions } : r
+                r.id === selectedRole.id ? { ...r, permissions: finalPerms } : r
             ));
-            setSelectedRole({ ...selectedRole, permissions: editedPermissions });
-            success('Kaydedildi', 'Yetkiler başarıyla kaydedildi.');
+            setSelectedRole({ ...selectedRole, permissions: finalPerms });
+            setEditedPermissions(finalPerms);
+            success('Kaydedildi', saved?.autoAdded?.length
+                ? `Yetkiler kaydedildi. Menünün açılması için gerekli izin otomatik eklendi: ${saved.autoAdded.join(', ')}.`
+                : 'Yetkiler başarıyla kaydedildi.');
         } catch (error) {
             console.error('Failed to save permissions:', error);
             showError('Hata', error instanceof Error ? error.message : 'Yetkiler kaydedilirken bir hata oluştu');

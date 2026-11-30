@@ -101,7 +101,7 @@ async function main() {
         prisma.role.create({ data: { name: 'SYSTEM_ADMIN',         permissions: ['*'] } }),
         prisma.role.create({ data: { name: 'RISK_CONTROL_MANAGER', permissions: ['dashboard:view','finding:view','finding:create','finding:update','action:*','control:*','report:view','report:export','report:org','risk:*','ai:view','ai:run','ai:admin','ai:query','ai:source:restricted','ai:source:confidential'] } }),
         prisma.role.create({ data: { name: 'AUDITOR',              permissions: ['dashboard:view','finding:view','finding:create','action:view','action:create','control:view','control:test','report:view','report:export','ai:view','ai:run','ai:query','ai:source:restricted'] } }),
-        prisma.role.create({ data: { name: 'RISK_ANALYST',         permissions: ['dashboard:view','finding:view','control:view','risk:sim:view','risk:sim:create','risk:sim:edit'] } }),
+        prisma.role.create({ data: { name: 'RISK_ANALYST',         permissions: ['dashboard:view','finding:view','control:view','risk:view','risk:sim:view','risk:sim:create','risk:sim:edit','scope:org:risk','evidence:view','ai:query'] } }),
         prisma.role.create({ data: { name: 'AUDITEE',              permissions: ['dashboard:view','finding:view','action:view','action:update','report:view'] } }),
         prisma.role.create({ data: { name: 'VIEWER',               permissions: ['dashboard:view','finding:view','control:view','action:view'] } }),
     ]);

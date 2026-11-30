@@ -10,6 +10,7 @@ import {
 import type { ColumnDef, ActiveFilterChip, AdvancedFilterField } from '@/components/ui';
 import { useToast } from '@/components/ui/Toast';
 import { useAuth } from '@/components/auth';
+import { TransferRequestsPanel } from '@/components/approvals/TransferRequestsPanel';
 import { useSearchParams } from 'next/navigation';
 import { WorkflowApprovalsPanel } from '@/components/approvals/WorkflowApprovalsPanel';
 import { DeletionRequestsPanel } from '@/components/approvals/DeletionRequestsPanel';
@@ -239,14 +240,17 @@ function ApprovalDetailModal({
 
 function ApprovalsContent() {
     const { error: showError } = useToast();
-    const { user } = useAuth();
+    const { user, hasPermission } = useAuth();
+    // Envantere aktarım talepleri yalnız aktarım onay yetkisi (risk:sim:transfer) olana sekme olarak açılır.
+    const canTransfer = hasPermission('risk:sim:transfer');
     const [items, setItems] = useState<PendingApproval[]>([]);
     const [loading, setLoading] = useState(true);
     const [detailId, setDetailId] = useState<string | null>(null);
     const searchParams = useSearchParams();
     const initialTab = searchParams.get('tab');
-    const [tab, setTab] = useState<'workflow' | 'tests' | 'deletions' | 'mine'>(
-        initialTab === 'tests' || initialTab === 'deletions' || initialTab === 'mine' ? initialTab : 'workflow');
+    const [tab, setTab] = useState<'workflow' | 'tests' | 'deletions' | 'transfers' | 'mine'>(
+        initialTab === 'tests' || initialTab === 'deletions' || initialTab === 'mine' || initialTab === 'transfers' ? initialTab : 'workflow');
+    const [transferCount, setTransferCount] = useState<number | null>(null);
     const [mineCount, setMineCount] = useState<number | null>(null);
     const [deletionCount, setDeletionCount] = useState<number | null>(null);
     const [workflowCount, setWorkflowCount] = useState<number | null>(null);
@@ -277,7 +281,10 @@ function ApprovalsContent() {
         api.getWorkflowApprovals().then(r => setWorkflowCount(r.items?.length ?? 0)).catch(() => undefined);
         api.getDeletionRequests().then(r => setDeletionCount(r.filter(x => x.canDecide).length)).catch(() => undefined);
         api.getMyRequests().then(r => setMineCount(r.items.length)).catch(() => undefined);
-    }, []);
+        if (canTransfer) api.listTransferRequests('PENDING')
+            .then(r => setTransferCount((Array.isArray(r) ? r : []).filter((x: { requestedBy?: { id?: string } }) => x.requestedBy?.id !== user?.id).length))
+            .catch(() => undefined);
+    }, [canTransfer, user?.id]);
 
     const filtered = useMemo(() => {
         return items.filter(it => {
@@ -389,7 +396,8 @@ function ApprovalsContent() {
 
             <div role="tablist" aria-label="Talep ve onay türü" className="flex flex-wrap items-end gap-1 border-b border-slate-200">
                 <span className="px-2 pb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Onayıma Gelenler</span>
-                {([['workflow', 'Aksiyon & Takip', workflowCount], ['tests', 'Kontrol Testleri', loading ? null : items.length], ['deletions', 'Silme Talepleri', deletionCount]] as const).map(([key, label, count]) => (
+                {([['workflow', 'Aksiyon & Takip', workflowCount], ['tests', 'Kontrol Testleri', loading ? null : items.length], ['deletions', 'Silme Talepleri', deletionCount],
+                    ...(canTransfer ? [['transfers', 'Envantere Aktarım', transferCount]] as const : [])] as const).map(([key, label, count]) => (
                     <button key={key} role="tab" type="button" aria-selected={tab === key}
                         onClick={() => { setTab(key); window.history.replaceState(null, '', key === 'workflow' ? window.location.pathname : `?tab=${key}`); }}
                         className={`px-4 py-2 text-sm font-semibold border-b-2 -mb-px ${tab === key ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>
@@ -406,6 +414,7 @@ function ApprovalsContent() {
 
             {tab === 'workflow' && <WorkflowApprovalsPanel onCountChange={setWorkflowCount} />}
             {tab === 'deletions' && <DeletionRequestsPanel onCountChange={setDeletionCount} />}
+            {tab === 'transfers' && canTransfer && <TransferRequestsPanel onCountChange={setTransferCount} />}
             {tab === 'mine' && <MyRequestsPanel onCountChange={setMineCount} />}
 
             {tab === 'tests' && (<>

@@ -41,7 +41,8 @@ export const SYSTEM_ROLES: { name: string; description?: string; permissions: st
         ],
     },
     // Risk modülünde kurum geneli; test/bulgu/aksiyon/takipte birim + doğrudan atama.
-    { name: 'RISK_ANALYST', description: 'Risk Analisti', permissions: ['dashboard:view', 'finding:view', 'control:view', 'scope:org:risk', 'evidence:view', 'ai:query'] },
+    // risk:view olmadan Risk Yönetimi menüsü açılmaz (2026-12 düzeltmesi); envantere aktarma (risk:sim:transfer) varsayılan değil.
+    { name: 'RISK_ANALYST', description: 'Risk Analisti', permissions: ['dashboard:view', 'finding:view', 'control:view', 'risk:view', 'risk:sim:view', 'risk:sim:create', 'risk:sim:edit', 'scope:org:risk', 'evidence:view', 'ai:query'] },
     // AUDITEE (denetlenen birim): yalnızca kendisine atanmış kayıtların raporları.
     // Kurum geneli özet / dışa aktarma KAPALI.
     // Kapsam: DirectorateMembership birimleri + doğrudan atanan işler (çoklu üyelik yönetici yetkisi VERMEZ).
