@@ -22,6 +22,8 @@ interface User {
     role: {
         id: string;
         name: string;
+        description?: string | null;
+        isSystem?: boolean;
     };
     directorateMemberships?: { directorateId: string }[];
     authSource?: 'LOCAL' | 'LDAP';
@@ -33,6 +35,7 @@ interface Role {
     id: string;
     name: string;
     description?: string;
+    isSystem?: boolean;
     _count?: { users: number };
 }
 
@@ -50,6 +53,10 @@ const roleLabels: Record<string, string> = {
     RISK_ANALYST: 'Risk Analisti',
     VIEWER: 'Görüntüleyici',
 };
+
+// Özel rolde görünen ad description'dadır (kod OZEL_… gösterilmez).
+const roleLabel = (r: { name: string; description?: string | null; isSystem?: boolean }) =>
+    (r.isSystem === false && r.description) || roleLabels[r.name] || r.description || r.name;
 
 const inputCls = 'w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-100 focus:border-blue-400 transition-all';
 
@@ -237,7 +244,7 @@ export default function UsersPage() {
             type: 'select', key: 'role', label: 'Rol',
             value: roleFilter,
             onChange: (v) => { setRoleFilter(v); setPage(1); },
-            options: roles.map(r => ({ value: r.id, label: roleLabels[r.name] || r.name })),
+            options: roles.map(r => ({ value: r.id, label: roleLabel(r) })),
         },
         {
             type: 'select', key: 'status', label: 'Durum',
@@ -295,7 +302,7 @@ export default function UsersPage() {
         },
         {
             key: 'role', header: 'Rol', defaultWidth: 170,
-            render: (u) => <StatusBadge variant="info">{roleLabels[u.role.name] || u.role.name}</StatusBadge>,
+            render: (u) => <StatusBadge variant="info">{roleLabel(u.role)}</StatusBadge>,
         },
         {
             key: 'status', header: 'Durum', defaultWidth: 100,
@@ -424,7 +431,7 @@ export default function UsersPage() {
                     ))}
                 </div>
                 {createMode === 'LDAP' ? (
-                    <LdapUserImport roles={roles} roleLabel={(n) => roleLabels[n] || n} onCancel={() => setShowModal(false)} onCreated={() => { setShowModal(false); loadData(); }} />
+                    <LdapUserImport roles={roles} roleLabel={(n) => { const r = roles.find(x => x.name === n); return r ? roleLabel(r) : (roleLabels[n] || n); }} onCancel={() => setShowModal(false)} onCreated={() => { setShowModal(false); loadData(); }} />
                 ) : (
                 <form onSubmit={handleCreateUser} className="space-y-4">
                     <div className="grid grid-cols-2 gap-4">
@@ -490,7 +497,7 @@ export default function UsersPage() {
                         >
                             <option value="">Rol seçin</option>
                             {roles.map((role) => (
-                                <option key={role.id} value={role.id}>{roleLabels[role.name] || role.name}</option>
+                                <option key={role.id} value={role.id}>{roleLabel(role)}</option>
                             ))}
                         </select>
                     </div>
@@ -554,7 +561,7 @@ export default function UsersPage() {
                         >
                             <option value="">Rol seçin</option>
                             {roles.map((role) => (
-                                <option key={role.id} value={role.id}>{roleLabels[role.name] || role.name}</option>
+                                <option key={role.id} value={role.id}>{roleLabel(role)}</option>
                             ))}
                         </select>
                     </div>
@@ -637,7 +644,7 @@ export default function UsersPage() {
                 <OffboardUserModal
                     user={deletingUser}
                     candidates={users.filter(u => u.isActive).map(u => ({
-                        id: u.id, name: `${u.firstName} ${u.lastName}`.trim(), roleLabel: roleLabels[u.role.name] || u.role.name,
+                        id: u.id, name: `${u.firstName} ${u.lastName}`.trim(), roleLabel: roleLabel(u.role),
                         // Yönetici ve admin üstte önerilir.
                         priority: u.role.name === 'RISK_CONTROL_MANAGER' ? 0 : u.role.name === 'SYSTEM_ADMIN' ? 1 : 2,
                     }))}

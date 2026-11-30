@@ -6,6 +6,7 @@ import { randomUUID } from 'crypto';
 import { PrismaService } from '../../prisma';
 import { LoginDto, RegisterDto, TokenResponseDto } from './dto';
 import { LdapService } from '../ldap/ldap.service';
+import { effectiveRoleName } from '../../common/roles/effective-role';
 
 @Injectable()
 export class AuthService {
@@ -281,7 +282,7 @@ export class AuthService {
         const payload = {
             sub: user.id,
             email: user.email,
-            role: user.role.name,
+            role: effectiveRoleName(user.role),
             jti: randomUUID(),
         };
 
@@ -329,7 +330,7 @@ export class AuthService {
                 email: user.email,
                 firstName: user.firstName,
                 lastName: user.lastName,
-                role: user.role.name,
+                role: effectiveRoleName(user.role),
             },
         };
     }

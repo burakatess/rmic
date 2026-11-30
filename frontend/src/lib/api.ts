@@ -279,7 +279,7 @@ class ApiClient {
             firstName: string;
             lastName: string;
             department?: string;
-            role: { id?: string; name: string; permissions: string[] };
+            role: { id?: string; name: string; permissions: string[]; description?: string | null; isSystem?: boolean; baseRole?: string | null };
         }>('/auth/me');
     }
 

@@ -50,7 +50,7 @@ export const SYSTEM_ROLES: { name: string; description?: string; permissions: st
     // test/bulgu/aksiyonları veya kanıt indirme yetkisi VERMEZ (bunlar kendi politikasından geçer).
     { name: 'AUDITEE', description: 'Denetlenen Birim', permissions: ['dashboard:view', 'finding:view', 'action:view', 'action:update', 'report:view', 'evidence:view', 'control:view'] },
     // Salt okunur, birim kapsamı. Export ve kanıt indirme bu rolden TÜRETİLMEZ (ayrı izin gerekir).
-    { name: 'VIEWER', description: 'Görüntüleyici', permissions: ['dashboard:view', 'finding:view', 'control:view', 'action:view'] },
+    // VIEWER (Görüntüleyici) 2026-12'de kaldırıldı (kullanıcısı yoktu); gerekirse özel rol olarak oluşturulur.
     {
         name: 'IKS_EMPLOYEE', description: 'İç Kontrol Sistemi Çalışanı',
         permissions: ['dashboard:view', 'control:view', 'finding:view', 'action:view', 'test:execute', 'ai:query'],

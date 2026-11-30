@@ -10,6 +10,7 @@ import {
     AnnualPlanDraftItemPatchDto, AnnualPlanWorkspaceQueryDto, ApplyPlanDto, BulkDraftActionDto, SaveDraftItemsDto,
     AnnualPlanTransitionDto, AnnualPlanDecisionDto,
 } from './dto/annual-plan.dto';
+import { roleNameIn } from '../../common/roles/effective-role';
 
 interface WorkloadRow {
     controlId: string;
@@ -228,7 +229,7 @@ export class AnnualPlanService {
                 ? this.prisma.user.findUnique({ where: { id: draft.submittedById }, select: { id: true, firstName: true, lastName: true } })
                 : Promise.resolve(null),
             this.prisma.user.findMany({
-                where: { isActive: true, role: { name: { in: ['SYSTEM_ADMIN', 'RISK_CONTROL_MANAGER'] } }, ...(draft.submittedById ? { id: { not: draft.submittedById } } : {}) },
+                where: { isActive: true, role: roleNameIn(['SYSTEM_ADMIN', 'RISK_CONTROL_MANAGER']), ...(draft.submittedById ? { id: { not: draft.submittedById } } : {}) },
                 select: { id: true, firstName: true, lastName: true, role: { select: { permissions: true } } },
                 orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }, { id: 'asc' }],
             }),

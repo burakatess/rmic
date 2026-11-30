@@ -154,6 +154,11 @@ export class AdminController {
         return this.adminService.updateRole(id, body, user.id);
     }
 
+    @Delete('roles/:id')
+    async deleteRole(@Param('id') id: string, @CurrentUser('id') actorId: string) {
+        return this.adminService.deleteRole(id, actorId);
+    }
+
     // Parameters
     @Get('parameters')
     async findAllParameters(@Query('category') category?: string) {

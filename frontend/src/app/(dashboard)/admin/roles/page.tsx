@@ -2,14 +2,17 @@
 
 import { useState, useEffect } from 'react';
 import api from '@/lib/api';
-import { PageShell, PageHeader, Button, LoadingState, StatusBadge } from '@/components/ui';
+import { PageShell, PageHeader, Button, LoadingState, StatusBadge, ConfirmDialog } from '@/components/ui';
 import { useToast } from '@/components/ui/Toast';
+import { RoleFormModal, CUSTOM_ROLE_BASE_OPTIONS } from '@/components/admin/RoleFormModal';
 
 interface Role {
     id: string;
     name: string;
     description?: string;
     permissions: string[];
+    isSystem?: boolean;
+    baseRole?: string | null;
     _count?: { users: number };
 }
 
@@ -19,7 +22,6 @@ const roleLabels: Record<string, string> = {
     AUDITOR: 'Denetçi',
     AUDITEE: 'Birim Kullanıcısı (Denetlenen)',
     RISK_ANALYST: 'Risk Analisti',
-    VIEWER: 'Görüntüleyici',
     IKS_MANAGER: 'İKS Yöneticisi (eski)',
     IKS_EMPLOYEE: 'İKS Çalışanı (eski)',
 };
@@ -30,7 +32,6 @@ const roleDescriptions: Record<string, string> = {
     AUDITOR: 'Merkezi iç kontrol çalışanı — kurum geneli kayıt kapsamı',
     AUDITEE: 'Yetkili birimlerinin ve kendisine atanmış işlerin kayıtları',
     RISK_ANALYST: 'Riskte kurum geneli; diğer kayıtlarda birim + atama',
-    VIEWER: 'Yetkili birimlerinde salt okunur',
 };
 
 // İzin kataloğu backend'den gelir (GET /admin/permissions) — burada elle tutulan liste YOK.
@@ -53,6 +54,11 @@ function enforcementLabel(p: PermissionDef): { text: string; tone: string } | nu
     return null;
 }
 
+// Özel rollerde görünen ad description'da tutulur (kod OZEL_… sunucuda üretilir).
+const labelOf = (r: Pick<Role, 'name' | 'description' | 'isSystem'>) =>
+    (r.isSystem === false ? r.description : roleLabels[r.name]) || r.description || r.name;
+const baseLabelOf = (base?: string | null) => CUSTOM_ROLE_BASE_OPTIONS.find(o => o.value === base)?.label ?? base ?? '';
+
 export default function RolesPage() {
     const { success, error: showError } = useToast();
     const [roles, setRoles] = useState<Role[]>([]);
@@ -61,13 +67,18 @@ export default function RolesPage() {
     const [saving, setSaving] = useState(false);
     const [editedPermissions, setEditedPermissions] = useState<string[]>([]);
     const [catalog, setCatalog] = useState<PermissionCatalog | null>(null);
+    const [form, setForm] = useState<'create' | 'rename' | null>(null);
+    const [confirmDelete, setConfirmDelete] = useState(false);
+    const [deleting, setDeleting] = useState(false);
+    // Sistem Yöneticisi her zaman tam yetkili kalır (backend de reddeder).
+    const locked = selectedRole?.name === 'SYSTEM_ADMIN';
 
     useEffect(() => {
         loadRoles();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    const loadRoles = async () => {
+    const loadRoles = async (selectId?: string) => {
         try {
             const [rolesRes, catalogRes] = await Promise.all([
                 api.request<Role[]>('/admin/roles'),
@@ -77,9 +88,12 @@ export default function RolesPage() {
             // Tüm roller yönetilebilir (önceden yalnız 4 rol listeleniyordu).
             const activeRoles = rolesRes;
             setRoles(activeRoles);
-            if (activeRoles.length > 0 && !selectedRole) {
-                setSelectedRole(activeRoles[0]);
-                setEditedPermissions(activeRoles[0].permissions || []);
+            const pick = (selectId && activeRoles.find(r => r.id === selectId))
+                || (selectedRole && activeRoles.find(r => r.id === selectedRole.id))
+                || activeRoles[0];
+            if (pick) {
+                setSelectedRole(pick);
+                setEditedPermissions(pick.permissions || []);
             }
         } catch (error) {
             console.error('Failed to load roles:', error);
@@ -103,6 +117,7 @@ export default function RolesPage() {
     };
 
     const togglePermission = (permission: string) => {
+        if (locked) return;
         const newPermissions = [...editedPermissions];
         const index = newPermissions.indexOf(permission);
 
@@ -159,6 +174,25 @@ export default function RolesPage() {
     const legacyKeys = editedPermissions.filter(p =>
         p !== '*' && !knownKeys.has(p) && !(p.endsWith(':*') && knownResources.has(p.split(':')[0])));
 
+    const handleDelete = async () => {
+        if (!selectedRole) return;
+        setDeleting(true);
+        try {
+            await api.request(`/admin/roles/${selectedRole.id}`, { method: 'DELETE' });
+            success('Silindi', `"${labelOf(selectedRole)}" rolü silindi.`);
+            setConfirmDelete(false);
+            setSelectedRole(null);
+            await loadRoles();
+        } catch (error) {
+            showError('Silinemedi', error instanceof Error ? error.message : 'Rol silinemedi');
+        } finally {
+            setDeleting(false);
+        }
+    };
+
+    const systemRoles = roles.filter(r => r.isSystem !== false);
+    const customRoles = roles.filter(r => r.isSystem === false);
+
     const hasChanges = () => {
         if (!selectedRole) return false;
         const original = selectedRole.permissions || [];
@@ -198,28 +232,36 @@ export default function RolesPage() {
                 {/* Role List */}
                 <div className="col-span-12 md:col-span-3">
                     <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-                        <div className="px-5 py-3.5 border-b border-slate-100">
+                        <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
                             <h3 className="text-sm font-semibold text-slate-700">Roller</h3>
+                            <Button size="sm" variant="secondary" onClick={() => setForm('create')} data-testid="role-create">+ Yeni Rol</Button>
                         </div>
-                        <div className="divide-y divide-slate-100">
-                            {roles.map((role) => (
-                                <button
-                                    key={role.id}
-                                    onClick={() => handleRoleSelect(role)}
-                                    className={`w-full p-4 text-left transition-colors cursor-pointer ${selectedRole?.id === role.id
-                                            ? 'bg-blue-50 border-l-4 border-blue-500'
-                                            : 'hover:bg-slate-50 border-l-4 border-transparent'
-                                        }`}
-                                >
-                                    <p className="text-sm font-medium text-slate-800">
-                                        {roleLabels[role.name] || role.name}
-                                    </p>
-                                    <p className="text-xs text-slate-500 mt-1">
-                                        {role._count?.users || 0} kullanıcı
-                                    </p>
-                                </button>
-                            ))}
-                        </div>
+                        {([['Yerleşik roller', systemRoles], ['Özel roller', customRoles]] as const).map(([title, list]) => (
+                            <div key={title}>
+                                <p className="px-4 pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">{title}</p>
+                                {list.length === 0 ? (
+                                    <p className="px-4 pb-3 text-xs text-slate-400">Henüz özel rol yok.</p>
+                                ) : (
+                                    <div className="divide-y divide-slate-100">
+                                        {list.map((role) => (
+                                            <button
+                                                key={role.id}
+                                                onClick={() => handleRoleSelect(role)}
+                                                className={`w-full px-4 py-3 text-left transition-colors cursor-pointer ${selectedRole?.id === role.id
+                                                        ? 'bg-blue-50 border-l-4 border-blue-500'
+                                                        : 'hover:bg-slate-50 border-l-4 border-transparent'
+                                                    }`}
+                                            >
+                                                <p className="text-sm font-medium text-slate-800">{labelOf(role)}</p>
+                                                <p className="text-xs text-slate-500 mt-0.5">
+                                                    {role._count?.users || 0} kullanıcı{role.isSystem === false && role.baseRole ? ` · ${baseLabelOf(role.baseRole)} tabanlı` : ''}
+                                                </p>
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        ))}
                     </div>
                 </div>
 
@@ -231,13 +273,26 @@ export default function RolesPage() {
                                 <div className="flex items-center justify-between gap-3">
                                     <div>
                                         <h3 className="text-sm font-semibold text-slate-700">
-                                            {roleLabels[selectedRole.name] || selectedRole.name}
+                                            {labelOf(selectedRole)}
                                         </h3>
                                         <p className="text-xs text-slate-500 mt-1">
-                                            {roleDescriptions[selectedRole.name] || selectedRole.description}
+                                            {selectedRole.isSystem === false
+                                                ? `Özel rol · ${baseLabelOf(selectedRole.baseRole)} kurallarıyla çalışır; izinler aşağıdan ayarlanır.`
+                                                : (roleDescriptions[selectedRole.name] || selectedRole.description)}
                                         </p>
+                                        {locked && <p className="text-xs text-amber-700 mt-1">Sistem Yöneticisi her zaman tam yetkilidir; izinleri değiştirilemez ve silinemez.</p>}
                                     </div>
-                                    <StatusBadge variant="info" size="md">{editedPermissions.length} yetki</StatusBadge>
+                                    <div className="flex items-center gap-2">
+                                        <StatusBadge variant={selectedRole.isSystem === false ? 'warning' : 'neutral'} size="md">{selectedRole.isSystem === false ? 'Özel' : 'Yerleşik'}</StatusBadge>
+                                        <StatusBadge variant="info" size="md">{editedPermissions.length} yetki</StatusBadge>
+                                        {selectedRole.isSystem === false && <>
+                                            <Button size="sm" variant="secondary" onClick={() => setForm('rename')}>Yeniden adlandır</Button>
+                                            <Button size="sm" variant="danger" onClick={() => setConfirmDelete(true)}
+                                                disabled={(selectedRole._count?.users ?? 0) > 0}
+                                                title={(selectedRole._count?.users ?? 0) > 0 ? 'Bu rolde kullanıcı var; önce kullanıcıları başka role taşıyın' : undefined}
+                                                data-testid="role-delete">Sil</Button>
+                                        </>}
+                                    </div>
                                 </div>
                             </div>
 
@@ -292,6 +347,7 @@ export default function RolesPage() {
                                                     <button
                                                         key={perm.key}
                                                         onClick={() => togglePermission(perm.key)}
+                                                        disabled={locked}
                                                         aria-pressed={isActive}
                                                         data-permission={perm.key}
                                                         className={`p-3 rounded-lg border-2 text-left transition-all cursor-pointer ${isActive
@@ -337,6 +393,33 @@ export default function RolesPage() {
                     )}
                 </div>
             </div>
+
+            {form && (
+                <RoleFormModal
+                    mode={form}
+                    roles={roles}
+                    role={form === 'rename' && selectedRole ? selectedRole : undefined}
+                    onClose={() => setForm(null)}
+                    onSaved={(saved) => {
+                        const created = form === 'create';
+                        setForm(null);
+                        success(created ? 'Rol oluşturuldu' : 'Kaydedildi', created
+                            ? `İzinler temel rolden kopyalandı${saved.autoAdded?.length ? ` (${saved.autoAdded.join(', ')} otomatik eklendi)` : ''}; aşağıdan ayarlayabilirsiniz.`
+                            : 'Rol adı güncellendi.');
+                        loadRoles(saved.id);
+                    }}
+                />
+            )}
+            <ConfirmDialog
+                open={confirmDelete}
+                onClose={() => setConfirmDelete(false)}
+                onConfirm={handleDelete}
+                title="Rolü sil"
+                message={`"${selectedRole ? labelOf(selectedRole) : ''}" rolü kalıcı olarak silinecek. Silme işlemi denetim kaydına yazılır.`}
+                confirmLabel="Sil"
+                variant="danger"
+                loading={deleting}
+            />
         </PageShell>
     );
 }

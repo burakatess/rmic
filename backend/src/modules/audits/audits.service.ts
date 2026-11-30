@@ -10,6 +10,7 @@ import { personFieldWhere } from '../../common/util/person-filter';
 import { logTransition, followUpStage, type WorkflowAction } from '../../common/workflow/workflow-stages';
 import { parsePaging, safeOrderBy } from '../../common/util/list-query';
 import { nextManualActionNo } from '../../common/util/sequential-id';
+import { effectiveRoleName, roleNameIn } from '../../common/roles/effective-role';
 
 // Takip değerlendirmesini onaylayabilecek roller (ikinci kontrolcü) — mutabakat
 // onayıyla aynı yetki seviyesi (bkz. audits.controller.ts::mutabakatOnayla).
@@ -1244,8 +1245,8 @@ export class AuditsService {
             if (secondControllerId === assignment.assigneeId) {
                 throw new BadRequestException('Birinci kontrolcü aynı takibin ikinci kontrolcüsü olamaz.');
             }
-            const sc = await this.prisma.user.findUnique({ where: { id: secondControllerId }, select: { isActive: true, role: { select: { name: true } } } });
-            if (!sc || !sc.isActive || !FOLLOWUP_APPROVER_ROLES.has(normalizeRole(sc.role?.name))) {
+            const sc = await this.prisma.user.findUnique({ where: { id: secondControllerId }, select: { isActive: true, role: { select: { name: true, baseRole: true } } } });
+            if (!sc || !sc.isActive || !FOLLOWUP_APPROVER_ROLES.has(normalizeRole(effectiveRoleName(sc.role)))) {
                 throw new BadRequestException('Seçilen ikinci kontrolcü aktif değil veya takip onayı verme yetkisine sahip değil.');
             }
         }
@@ -1782,13 +1783,13 @@ export class AuditsService {
         }
 
         const target = await this.prisma.user.findUnique({
-            where: { id: body.secondControllerId }, select: { id: true, isActive: true, role: { select: { name: true } } },
+            where: { id: body.secondControllerId }, select: { id: true, isActive: true, role: { select: { name: true, baseRole: true } } },
         });
         if (!target || !target.isActive) {
             throw new BadRequestException('Hedef kullanıcı bulunamadı veya aktif değil.');
         }
         // Onaylayamayacak biri atanırsa takip çıkmaza girer.
-        if (!FOLLOWUP_APPROVER_ROLES.has(normalizeRole(target.role?.name))) {
+        if (!FOLLOWUP_APPROVER_ROLES.has(normalizeRole(effectiveRoleName(target.role)))) {
             throw new BadRequestException('Seçilen kullanıcı takip onayı verme yetkisine sahip değil; ikinci kontrolcü olamaz.');
         }
         if (followUp.evaluatorId && followUp.evaluatorId === body.secondControllerId) {
@@ -1843,7 +1844,7 @@ export class AuditsService {
         const followUp = await this.prisma.findingFollowUp.findFirst({ where: { id: followUpId, findingId }, select: { secondControllerId: true } });
         if (!followUp) throw new NotFoundException('Takip çalışması bulunamadı');
         const users = await this.prisma.user.findMany({
-            where: { isActive: true, role: { name: { in: [...FOLLOWUP_EVALUATOR_ROLES] } }, ...(followUp.secondControllerId ? { id: { not: followUp.secondControllerId } } : {}) },
+            where: { isActive: true, role: roleNameIn([...FOLLOWUP_EVALUATOR_ROLES]), ...(followUp.secondControllerId ? { id: { not: followUp.secondControllerId } } : {}) },
             select: { id: true, firstName: true, lastName: true, department: true },
             orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }],
         });
@@ -1876,10 +1877,10 @@ export class AuditsService {
             throw new BadRequestException('İkinci kontrolcü aynı takibin birinci kontrolcüsü olamaz.');
         }
         const target = await this.prisma.user.findUnique({
-            where: { id: body.assigneeId }, select: { isActive: true, role: { select: { name: true } } },
+            where: { id: body.assigneeId }, select: { isActive: true, role: { select: { name: true, baseRole: true } } },
         });
         if (!target || !target.isActive) throw new BadRequestException('Hedef kullanıcı bulunamadı veya aktif değil.');
-        if (!FOLLOWUP_EVALUATOR_ROLES.has(normalizeRole(target.role?.name))) {
+        if (!FOLLOWUP_EVALUATOR_ROLES.has(normalizeRole(effectiveRoleName(target.role)))) {
             throw new BadRequestException('Seçilen kullanıcı takip değerlendirmesi yapma yetkisine sahip değil.');
         }
 
@@ -2319,8 +2320,8 @@ export class AuditsService {
             }
         }
         if (second) {
-            const u = await db.user.findUnique({ where: { id: second }, select: { isActive: true, role: { select: { name: true } } } });
-            const eligible = !!u && u.isActive && FOLLOWUP_APPROVER_ROLES.has(normalizeRole(u.role?.name));
+            const u = await db.user.findUnique({ where: { id: second }, select: { isActive: true, role: { select: { name: true, baseRole: true } } } });
+            const eligible = !!u && u.isActive && FOLLOWUP_APPROVER_ROLES.has(normalizeRole(effectiveRoleName(u.role)));
             if (!eligible) {
                 if (secondGiven || strict) throw new BadRequestException('Geçersiz ikinci kontrolcü: kullanıcı aktif değil veya onay yetkisine sahip değil.');
                 second = null;

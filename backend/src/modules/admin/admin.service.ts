@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { AuditLogQueryDto } from './dto/audit-log-query.dto';
 import { PrismaService } from '../../prisma';
 import * as bcrypt from 'bcrypt';
+import { roleNameIn } from '../../common/roles/effective-role';
 
 @Injectable()
 export class AdminService {
@@ -38,7 +39,7 @@ export class AdminService {
             { lastName: { contains: params.search, mode: 'insensitive' as const } },
         ] } : {};
         // approver=true: ikinci kontrolcü olabilecekler (onay yetkili roller, aktif) — rol bilgisi dönmez.
-        if (params.approver) Object.assign(where, { isActive: true, role: { name: { in: ['SYSTEM_ADMIN', 'RISK_CONTROL_MANAGER'] } } });
+        if (params.approver) Object.assign(where, { isActive: true, role: roleNameIn(['SYSTEM_ADMIN', 'RISK_CONTROL_MANAGER']) });
         const [data, total] = await Promise.all([
             this.prisma.user.findMany({
                 where, skip: (params.page - 1) * params.limit, take: params.limit,
@@ -225,7 +226,8 @@ export class AdminService {
             include: {
                 _count: { select: { users: true } },
             },
-            orderBy: { name: 'asc' },
+            // Yerleşik roller önce, özel roller ardından.
+            orderBy: [{ isSystem: 'desc' }, { name: 'asc' }],
         });
     }
 
@@ -260,56 +262,114 @@ export class AdminService {
         }
     }
 
-    async createRole(data: {
-        name: string;
-        description?: string;
-        permissions: string[];
-    }, userId: string) {
+    /** `*` yalnız SYSTEM_ADMIN'de olur; başka role tam yetki verilmez (yetki genişlemesi). */
+    private assertNoWildcard(perms: string[]) {
+        if (perms.includes('*')) throw new BadRequestException('Tam yetki (*) yalnız Sistem Yöneticisi rolünde olabilir.');
+    }
+
+    private async labelTaken(label: string, exceptId?: string) {
+        const n = await this.prisma.role.count({
+            where: { description: { equals: label, mode: 'insensitive' }, ...(exceptId ? { id: { not: exceptId } } : {}) },
+        });
+        return n > 0;
+    }
+
+    /** Görünen addan rol kodu: OZEL_<ASCII_BÜYÜK>; çakışırsa _2, _3… */
+    private async generateRoleCode(label: string) {
+        const tr: Record<string, string> = { ç: 'c', ğ: 'g', ı: 'i', i: 'i', ö: 'o', ş: 's', ü: 'u', Ç: 'c', Ğ: 'g', İ: 'i', I: 'i', Ö: 'o', Ş: 's', Ü: 'u' };
+        const slug = label.replace(/[çğıiöşüÇĞİIÖŞÜ]/g, c => tr[c] ?? c).normalize('NFKD').replace(/[^A-Za-z0-9]+/g, '_')
+            .replace(/^_+|_+$/g, '').toUpperCase().slice(0, 40) || 'ROL';
+        const base = `OZEL_${slug}`;
+        for (let i = 1; i < 100; i++) {
+            const code = i === 1 ? base : `${base}_${i}`;
+            if (!(await this.prisma.role.findUnique({ where: { name: code }, select: { id: true } }))) return code;
+        }
+        throw new ConflictException('Rol kodu üretilemedi; farklı bir ad deneyin.');
+    }
+
+    /** Özel rol: yerleşik bir temel role dayanır (rol adına bakan kurallarda onun gibi davranır). */
+    async createRole(data: { label: string; baseRole: string; permissions: string[] }, userId: string) {
+        const label = data.label.trim();
+        if (label.length < 2) throw new BadRequestException('Rol adı en az 2 karakter olmalı');
         this.assertKnownPermissions(data.permissions);
-        const pre = withPrerequisites(data.permissions);
-        data = { ...data, permissions: pre.permissions };
+        this.assertNoWildcard(data.permissions);
+        const base = await this.prisma.role.findUnique({ where: { name: data.baseRole }, select: { id: true, isSystem: true } });
+        if (!base || !base.isSystem) throw new BadRequestException('Geçersiz temel rol: seçilen yerleşik rol bulunamadı');
+        if (await this.labelTaken(label)) throw new ConflictException(`"${label}" adında bir rol zaten var.`);
+        const pre = withPrerequisites([...new Set(data.permissions)]);
+        const name = await this.generateRoleCode(label);
         return this.prisma.$transaction(async (tx) => {
-            const role = await tx.role.create({ data });
+            const role = await tx.role.create({
+                data: { name, description: label, baseRole: data.baseRole, isSystem: false, permissions: pre.permissions },
+            });
             await tx.auditLog.create({
                 data: {
                     userId, action: 'ROLE_CREATE', entityType: 'Role', entityId: role.id,
-                    newValue: { name: role.name, permissions: role.permissions, ...(pre.added.length ? { autoAdded: pre.added } : {}) },
+                    newValue: { name: role.name, label, baseRole: role.baseRole, permissions: role.permissions, ...(pre.added.length ? { autoAdded: pre.added } : {}) },
                 },
             });
-            return role;
+            return pre.added.length ? { ...role, autoAdded: pre.added } : role;
         });
     }
 
     async updateRole(
         id: string,
-        data: {
-            name?: string;
-            description?: string;
-            permissions?: string[];
-        },
+        data: { description?: string; label?: string; permissions?: string[] },
         userId: string,
     ) {
         const before = await this.prisma.role.findUnique({ where: { id } });
         if (!before) throw new NotFoundException('Rol bulunamadı');
+        const patch: { description?: string; permissions?: string[] } = {};
         let autoAdded: string[] = [];
+        if (data.label !== undefined) {
+            if (before.isSystem) throw new BadRequestException('Yerleşik rollerin adı değiştirilemez.');
+            const label = data.label.trim();
+            if (await this.labelTaken(label, id)) throw new ConflictException(`"${label}" adında bir rol zaten var.`);
+            patch.description = label;
+        } else if (data.description !== undefined) {
+            patch.description = data.description;
+        }
         if (data.permissions !== undefined) {
+            // Kilitlenme koruması: sistem yöneticisi her zaman tam yetkili kalır.
+            if (before.name === 'SYSTEM_ADMIN') throw new BadRequestException('Sistem Yöneticisi rolünün izinleri değiştirilemez.');
             this.assertKnownPermissions(data.permissions, before.permissions);
+            this.assertNoWildcard(data.permissions);
             const pre = withPrerequisites([...new Set(data.permissions)]);
-            data = { ...data, permissions: pre.permissions };
+            patch.permissions = pre.permissions;
             autoAdded = pre.added;
         }
         return this.prisma.$transaction(async (tx) => {
-            const role = await tx.role.update({ where: { id }, data });
+            const role = await tx.role.update({ where: { id }, data: patch });
             await tx.auditLog.create({
                 data: {
                     userId,
-                    action: data.permissions !== undefined ? 'PERMISSION_CHANGE' : 'ROLE_UPDATE',
+                    action: patch.permissions !== undefined ? 'PERMISSION_CHANGE' : 'ROLE_UPDATE',
                     entityType: 'Role', entityId: id,
-                    oldValue: { name: before.name, permissions: before.permissions },
-                    newValue: { name: role.name, permissions: role.permissions, ...(autoAdded.length ? { autoAdded } : {}) },
+                    oldValue: { name: before.name, description: before.description, permissions: before.permissions },
+                    newValue: { name: role.name, description: role.description, permissions: role.permissions, ...(autoAdded.length ? { autoAdded } : {}) },
                 },
             });
             return autoAdded.length ? { ...role, autoAdded } : role;
+        });
+    }
+
+    /** Yalnız özel roller silinir; kullanıcısı olan rol silinmez (önce kullanıcılar taşınır). */
+    async deleteRole(id: string, userId: string) {
+        return this.prisma.$transaction(async (tx) => {
+            const role = await tx.role.findUnique({ where: { id }, include: { _count: { select: { users: true } } } });
+            if (!role) throw new NotFoundException('Rol bulunamadı');
+            if (role.isSystem) throw new BadRequestException('Yerleşik roller silinemez.');
+            if (role._count.users > 0) {
+                throw new ConflictException(`Bu rolde ${role._count.users} kullanıcı var; önce kullanıcıları başka bir role taşıyın.`);
+            }
+            await tx.role.delete({ where: { id } });
+            await tx.auditLog.create({
+                data: {
+                    userId, action: 'ROLE_DELETE', entityType: 'Role', entityId: id,
+                    oldValue: { name: role.name, description: role.description, baseRole: role.baseRole, permissions: role.permissions },
+                },
+            });
+            return { deleted: true };
         });
     }
 

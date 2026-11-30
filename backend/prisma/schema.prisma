@@ -79,6 +79,11 @@ model Role {
   name        String   @unique
   description String?
   permissions Json // Permission list as JSON array
+  // Yerleşik (kodda kurallara bağlı) rol — ekrandan silinemez. Özel roller false.
+  isSystem    Boolean  @default(false)
+  // Özel rolün dayandığı yerleşik rol adı: rol adına bakan kurallarda (@Roles, onaycı listeleri)
+  // bu rol gibi davranır. Yerleşik rollerde null. Bkz. common/roles/effective-role.ts
+  baseRole    String?
   users       User[]
   createdAt   DateTime @default(now())
 }

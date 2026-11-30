@@ -11,11 +11,12 @@ Bu dosya her oturumda otomatik yüklenir. **Yeni kod yazarken veya mevcut kodu d
 
 1. **Her yeni backend endpoint** varsayılan olarak `JwtAuthGuard` altında olmalı. Public route yalnızca `@Public()` decorator'ı ile açık işaretlenir (login, register, refresh). `AppModule` guard'ı global — özel bir sebep yoksa bypass etme.
 2. **Yazma/silme endpoint'leri** için `@UseGuards(RolesGuard)` + `@Roles(...)` şart. En kısıtlayıcı rol setiyle başla (`SYSTEM_ADMIN, RISK_CONTROL_MANAGER`), gerekiyorsa genişlet.
-3. **Admin yolu (`/admin/*`)**: yalnızca `SYSTEM_ADMIN`. `AdminController` bunu class seviyesinde uyguluyor — yeni admin controller yazarken aynı deseni koru.
-4. **Frontend'de yetki kontrolü**: sidebar, buton, sayfa girişleri `<PermissionGate permission="...">` ile sarılmalı. Ama frontend gate **hiçbir zaman** tek güvenlik katmanı değildir — backend guard'ı olmadan yazma açmayı reddet.
-5. **Kullanıcı `userId` daima `@CurrentUser('id')` decorator'ından alınır**. Frontend'den gelen `userId`, `assigneeId`, `ownerId` gibi alanları asla actor kimliği olarak kabul etme; yalnızca hedef nesne referansı olarak yaz.
-6. **Şifreler**: sadece `bcrypt.hash(pwd, 10)` ile hashlenir. `passwordHash` alanı asla API response'unda dönmez — `{ passwordHash, ...rest } = user; return rest;` deseni kullan. `getProfile` bunu doğru yapıyor, referans al.
-7. **Şifre değiştirme** her zaman mevcut şifre doğrulaması ister (`bcrypt.compare`), başarısızlıkta `UnauthorizedException('Mevcut şifre hatalı')`.
+3. **Özel roller** (Rol Yönetimi'nden oluşturulan) bir yerleşik temel role dayanır (`Role.baseRole`); `@Roles(...)` ve onaycı listeleri özel rolü temel rolü gibi görür. Rol adını DB'den okuyorsan `effectiveRoleName(role)`, rol adına göre kullanıcı sorguluyorsan `roleNameIn([...])` kullan (`common/roles/effective-role.ts`) — `role: { name: { in } }` özel rolleri kaçırır. Yerleşik roller (`isSystem`) silinemez; SYSTEM_ADMIN temel rol olamaz, izinleri değişmez.
+4. **Admin yolu (`/admin/*`)**: yalnızca `SYSTEM_ADMIN`. `AdminController` bunu class seviyesinde uyguluyor — yeni admin controller yazarken aynı deseni koru.
+5. **Frontend'de yetki kontrolü**: sidebar, buton, sayfa girişleri `<PermissionGate permission="...">` ile sarılmalı. Ama frontend gate **hiçbir zaman** tek güvenlik katmanı değildir — backend guard'ı olmadan yazma açmayı reddet.
+6. **Kullanıcı `userId` daima `@CurrentUser('id')` decorator'ından alınır**. Frontend'den gelen `userId`, `assigneeId`, `ownerId` gibi alanları asla actor kimliği olarak kabul etme; yalnızca hedef nesne referansı olarak yaz.
+7. **Şifreler**: sadece `bcrypt.hash(pwd, 10)` ile hashlenir. `passwordHash` alanı asla API response'unda dönmez — `{ passwordHash, ...rest } = user; return rest;` deseni kullan. `getProfile` bunu doğru yapıyor, referans al.
+8. **Şifre değiştirme** her zaman mevcut şifre doğrulaması ister (`bcrypt.compare`), başarısızlıkta `UnauthorizedException('Mevcut şifre hatalı')`.
 
 ## Girdi Doğrulama (kritik)
 
