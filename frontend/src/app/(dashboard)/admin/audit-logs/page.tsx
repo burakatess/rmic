@@ -34,6 +34,10 @@ const ACTION_LABELS: Record<string, { label: string; variant: 'critical' | 'warn
     PASSWORD_RESET: { label: 'Parola Sıfırlama', variant: 'warning' },
     LOGOUT: { label: 'Çıkış', variant: 'neutral' },
     APPROVAL: { label: 'Onay', variant: 'info' },
+    FINDING_RECONCILIATION_SUBMIT: { label: 'Bulgu Mutabakata Gönderildi', variant: 'info' },
+    FINDING_RECONCILIATION_RESPONSE: { label: 'Birim Cevabı / İKS Onayına Gönderildi', variant: 'info' },
+    FINDING_RECONCILIATION_APPROVE: { label: 'Mutabakat Onaylandı', variant: 'success' },
+    FINDING_RECONCILIATION_RETURN: { label: 'Mutabakat Geri Gönderildi', variant: 'warning' },
 };
 
 const SIEM_FORMATS = [

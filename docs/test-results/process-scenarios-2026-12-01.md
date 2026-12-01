@@ -11,6 +11,8 @@ Kayıt kapsamı (`RECORD_SCOPE_ENFORCEMENT`) canlıyla aynı: **kapalı**.
 
 > **Güncelleme (2026-12-01):** 1, 3, 4 ve 5 numaralı maddeler düzeltildi → **GEÇTİ**. Kanıt: `backend/test/process-gaps-2026-12.e2e-spec.ts` (düzeltme öncesi 4/4 kaldı, sonrası 4/4 geçti), `control-test-capabilities.spec.ts`, `actions.service.spec.ts`. Tüm e2e 314/314, birim 695/695. Önizleme uyarısı tarayıcıda doğrulandı. 6–9 açık.
 >
+> **Madde 6–9 (2026-12-01):** düzeltildi → **GEÇTİ**. 6: yeni/değişen aksiyon termini ve süre uzatma bugünden önce olamaz (gecikmiş aksiyonun termini değişmedikçe düzenleme serbest). 7: mutabakat adımları `FINDING_RECONCILIATION_SUBMIT / _RESPONSE / _RETURN / _APPROVE` olay adlarıyla yazılır, denetim izi ekranında Türkçe etiketli. 8: atanmamış onaycı ve kendi testini onaylayan 403 alır. 9: onaylanacak değişikliği olmayan plan onaya gönderilemez (`ANNUAL_PLAN_EMPTY`). Kanıt: `process-gaps-2026-12.e2e-spec.ts` 6–8, `annual-plan-lifecycle.e2e-spec.ts` (düzeltme öncesi 4/4 kaldı). E2E 318/318, birim 695/695.
+>
 > **Madde 2 (2026-12-01):** Kayıt kapsamı canlıda **açıldı** (`docker-compose.yml` `RECORD_SCOPE_ENFORCEMENT=true`). Önce hedefli izin geçişi uygulandı (AUDITOR `scope:org`, `evidence:view`, `finding:delete:own`; AUDITEE `evidence:view`, `control:view`; RISK_ANALYST `evidence:view`; RCM `finding:delete`). Birim üyelikleri: test4 → BT Ağ Yönetimi, Selin Doğan → Bilgi Güvenliği. Kopyada 18 görünürlük senaryosu geçti (üye birim kendi direktörlüğünü görür; başka birim yalnız kendisine atanan aksiyonu görür; TASLAK bulgu birime kapalı; denetçi/yönetici kurum geneli; risk analisti yalnız risk). Yedek: `grc_db_20261201_145401`.
 
 | # | Önem | Senaryo | Bulgu | Kanıt |

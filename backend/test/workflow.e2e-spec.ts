@@ -1807,7 +1807,7 @@ describe('E2E — Bulgu/Aksiyon/Takip Workflow Zinciri', () => {
             expect(res.status).toBe(400);
         });
 
-        it('Testi yapan kullanıcı kendi ikinci kontrol onayını veremez → 400', async () => {
+        it('Testi yapan kullanıcı kendi ikinci kontrol onayını veremez → 403 (yetki hatası)', async () => {
             const { controlTestId } = await setupControlTest({ assigneeId: adminUserId });
             await request(app.getHttpServer())
                 .patch(`/controls/tests/${controlTestId}/start`)
@@ -1823,7 +1823,7 @@ describe('E2E — Bulgu/Aksiyon/Takip Workflow Zinciri', () => {
                 .patch(`/controls/tests/${controlTestId}/approve`)
                 .set('Authorization', `Bearer ${adminToken}`)
                 .send({});
-            expect(res.status).toBe(400);
+            expect(res.status).toBe(403);
         });
 
         it('Final onaylı (ONAYLANDI) testi admin dışı bir rol iptal edemez → 403', async () => {

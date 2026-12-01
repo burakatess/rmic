@@ -10,6 +10,9 @@ import { resetDatabase, seedRoles, createTestUser, createTestControl, createTest
  *  3. Uygulanmış planda takvim değişince geçmiş dönemler için görev açılmaz (ilk uygulamayla aynı kural).
  *  4. Önizleme, bu yıl kalan dönemi olmadığı için görev oluşmayacak kontrolleri uyarır.
  *  5. Onaylanmamış aksiyon planı tamamlanamaz.
+ *  6. Yeni/değişen aksiyon termini bugünden önce olamaz.
+ *  7. Mutabakat adımları denetim izine açık olay adlarıyla yazılır (SIEM).
+ *  8. Atanmamış onaycı / kendi testini onaylayan 403 alır (400 değil).
  */
 describe('E2E — süreç senaryo testi düzeltmeleri (2026-12)', () => {
     let app: INestApplication;
@@ -125,5 +128,55 @@ describe('E2E — süreç senaryo testi düzeltmeleri (2026-12)', () => {
         await http().post(`/workflow/ACTION/${a.body.id}/transition`).set(as('checker')).send({ action: 'APPROVE' }).expect(201);
         await http().post(`/actions/${a.body.id}/complete`).set(as('owner')).send({}).expect(201);
         expect((await prisma.action.findUniqueOrThrow({ where: { id: a.body.id } })).status).toBe('COMPLETED');
+    });
+
+    it('6. geçmiş terminli aksiyon açılamaz, termin geçmişe çekilemez; terminine dokunmayan düzenleme serbest', async () => {
+        const f = await http().post('/findings').set(as('maker')).send({
+            description: 'Termin doğrulaması için bulgu açıklaması', summary: 'Termin', severity: 'HIGH',
+            firstControllerId: id.maker, secondControllerId: id.checker,
+        }).expect(201);
+        const r = await http().post(`/findings/${f.body.id}/actions`).set(as('maker')).send({ description: 'Geçmiş termin', ownerId: id.owner, dueDate: day(-1) }).expect(400);
+        expect(r.body.message).toContain('bugünden önce olamaz');
+        const a = await http().post(`/findings/${f.body.id}/actions`).set(as('maker')).send({ description: 'Bugün termin', ownerId: id.owner, dueDate: day(0), firstControllerId: id.maker, secondControllerId: id.checker }).expect(201);
+        await http().put(`/findings/${f.body.id}/actions/${a.body.id}`).set(as('maker')).send({ dueDate: day(-3) }).expect(400);
+        // Gecikmiş (eski) aksiyon: termini değişmeden açıklaması düzenlenebilir.
+        await prisma.action.update({ where: { id: a.body.id }, data: { dueDate: new Date(day(-10)) } });
+        await http().put(`/findings/${f.body.id}/actions/${a.body.id}`).set(as('maker')).send({ description: 'Gecikmiş aksiyon açıklaması' }).expect(200);
+        // Sahibin süre uzatması da geçmişe olamaz.
+        await http().post(`/workflow/ACTION/${a.body.id}/transition`).set(as('maker')).send({ action: 'COMPLETE' }).expect(201);
+        await http().post(`/workflow/ACTION/${a.body.id}/transition`).set(as('checker')).send({ action: 'APPROVE' }).expect(201);
+        await http().post(`/actions/${a.body.id}/extend`).set(as('owner')).send({ newDueDate: day(-2), reason: 'Geçmiş tarih' }).expect(400);
+        await http().post(`/actions/${a.body.id}/extend`).set(as('owner')).send({ newDueDate: day(15), reason: 'Tedarikçi gecikmesi' }).expect(201);
+    });
+
+    it('7. mutabakat adımları açık olay adlarıyla denetim izinde', async () => {
+        const f = await http().post('/findings').set(as('maker')).send({
+            description: 'Denetim izi olay adları için bulgu açıklaması', summary: 'SIEM', severity: 'HIGH',
+            firstControllerId: id.maker, secondControllerId: id.checker,
+        }).expect(201);
+        const W = `/findings/${f.body.id}/workflow`;
+        await http().post(`${W}/mutabakata-gonder`).set(as('maker')).expect(201);
+        await http().post(`${W}/ic-kontrol-onayina-gonder`).set(as('maker')).send({ birimCevabi: 'İlk cevap' }).expect(201);
+        await http().post(`${W}/mutabakat-geri-gonder`).set(as('checker')).send({ reason: 'Eksik' }).expect(201);
+        await http().post(`${W}/ic-kontrol-onayina-gonder`).set(as('maker')).send({ birimCevabi: 'Düzeltilmiş cevap' }).expect(201);
+        await http().post(`${W}/mutabakat-onayla`).set(as('checker')).send({}).expect(201);
+        const logs = await prisma.auditLog.findMany({ where: { entityId: f.body.id, entityType: 'Finding' }, orderBy: { createdAt: 'asc' }, select: { action: true, userId: true } });
+        expect(logs.map(l => l.action)).toEqual([
+            'CREATE', 'FINDING_RECONCILIATION_SUBMIT', 'FINDING_RECONCILIATION_RESPONSE', 'FINDING_RECONCILIATION_RETURN',
+            'FINDING_RECONCILIATION_RESPONSE', 'FINDING_RECONCILIATION_APPROVE',
+        ]);
+        expect(logs.at(-1)?.userId).toBe(id.checker);
+    });
+
+    it('8. atanmamış yönetici ve testi yapan kişi onay/iade denediğinde 403', async () => {
+        const c = await createTestControl(prisma, { ownerId: id.planner });
+        const t = await createTestControlTest(prisma, { controlId: c.id, assigneeId: id.maker, secondControllerId: id.checker });
+        await http().patch(`/controls/tests/${t.id}/start`).set(as('maker')).expect(200);
+        await http().patch(`/controls/tests/${t.id}/complete`).set(as('maker')).send({ findingStatus: 'BULGUSU_YOK' }).expect(200);
+        const r = await http().patch(`/controls/tests/${t.id}/approve`).set(as('approver')).expect(403);
+        expect(r.body.message).toContain('size atanmış bir onay değil');
+        await http().patch(`/controls/tests/${t.id}/return`).set(as('approver')).send({ reason: 'Deneme' }).expect(403);
+        expect((await prisma.controlTest.findUniqueOrThrow({ where: { id: t.id } })).status).toBe('TAMAMLANDI');
+        await http().patch(`/controls/tests/${t.id}/approve`).set(as('checker')).expect(200);
     });
 });

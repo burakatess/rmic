@@ -945,6 +945,14 @@ export class AnnualPlanService {
             throw new ConflictException('Taslak başka bir kullanıcı tarafından güncellendi. Sayfayı yenileyin.');
         }
         const preview = await this.previewApply(year, userId, permissions);
+        // Boş plan onaya gönderilmez: onaylanıp uygulanacak hiçbir kapsam değişikliği yoksa onay
+        // döngüsü yalnız anlamsız bir "onaylandı/uygulandı" izi bırakır.
+        if (preview.toAdd.length + preview.toRemove.length + preview.toModify.length === 0) {
+            throw new BadRequestException({
+                code: 'ANNUAL_PLAN_EMPTY',
+                message: 'Plan onaya gönderilemedi: taslakta onaylanacak bir değişiklik yok. Önce kontrolleri kapsama alın veya takvim/atama değiştirin.',
+            });
+        }
         const decisions = dto.assignmentDecisions ?? [];
         const expectedTasks = new Map<string, string>();
         for (const conflict of preview.conflicts.filter(c => c.type === 'ASSIGNMENT')) {

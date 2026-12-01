@@ -45,6 +45,28 @@ export function assertFindingEditable(f: { status: string; workflowStatus?: stri
 // (onay zinciri tek transaction içinde aynı tx istemcisini kullanır, Madde 1).
 type PrismaLike = PrismaService | Prisma.TransactionClient;
 
+/** Bugünün tarihi (YYYY-MM-DD, İstanbul saati) — termin karşılaştırmasında saat farkı yanıltmasın. */
+function todayYmd(): string {
+    return new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
+}
+/** Yeni/değişen aksiyon termini bugünden önce olamaz (mevcut gecikmiş aksiyonların termini değişmedikçe dokunulmaz). */
+export function assertDueDateNotPast(dueDate: string | Date, label = 'Aksiyon termini') {
+    const ymd = (dueDate instanceof Date ? dueDate.toISOString() : String(dueDate)).slice(0, 10);
+    if (ymd < todayYmd()) throw new BadRequestException(`${label} bugünden önce olamaz.`);
+}
+
+/**
+ * Bulgu mutabakat geçişlerinin denetim izi olay adı — SIEM kuralı yazılabilsin diye açık ve stabil
+ * (CLAUDE.md "SIEM & İzlenebilirlik"). Tanımsız geçiş genel UPDATE olarak kalır.
+ */
+export function findingWorkflowAuditAction(from: string, to: string): string {
+    if (from === 'TASLAK' && to === 'MUTABAKATA_GONDERILDI') return 'FINDING_RECONCILIATION_SUBMIT';
+    if (to === 'IC_KONTROL_ONAYINA_GONDERILDI') return 'FINDING_RECONCILIATION_RESPONSE';
+    if (to === 'MUTABAKAT_YAPILDI') return 'FINDING_RECONCILIATION_APPROVE';
+    if (from === 'IC_KONTROL_ONAYINA_GONDERILDI' && to === 'MUTABAKATA_GONDERILDI') return 'FINDING_RECONCILIATION_RETURN';
+    return 'UPDATE';
+}
+
 @Injectable()
 export class AuditsService {
     constructor(private prisma: PrismaService) { }
@@ -803,7 +825,7 @@ export class AuditsService {
             await tx.auditLog.create({
                 data: {
                     userId,
-                    action: 'UPDATE',
+                    action: findingWorkflowAuditAction(from, newStatus),
                     entityType: 'Finding',
                     entityId: id,
                     newValue: { workflowStatus: newStatus, previousWorkflowStatus: from, ...extraData } as Prisma.InputJsonValue,
@@ -2041,6 +2063,7 @@ export class AuditsService {
             if (!data.dueDate || isNaN(new Date(data.dueDate).getTime())) {
                 throw new BadRequestException('Geçerli bir termin (dueDate) zorunludur.');
             }
+            assertDueDateNotPast(data.dueDate);
             const dueDate = new Date(data.dueDate);
 
             const action = await tx.action.create({
@@ -2101,6 +2124,7 @@ export class AuditsService {
             if (data.riskId && !(await tx.risk.findUnique({ where: { id: data.riskId }, select: { id: true } }))) throw new BadRequestException('Geçersiz risk: seçilen risk bulunamadı');
             if (data.controlId && !(await tx.control.findUnique({ where: { id: data.controlId }, select: { id: true } }))) throw new BadRequestException('Geçersiz kontrol: seçilen kontrol bulunamadı');
             if (!data.dueDate || isNaN(new Date(data.dueDate).getTime())) throw new BadRequestException('Geçerli bir hedef tarih (dueDate) zorunludur.');
+            assertDueDateNotPast(data.dueDate, 'Hedef tarih');
             const status = data.status === 'DEVAM_EDIYOR' ? 'DEVAM_EDIYOR' : 'BEKLIYOR';
             const dueDate = new Date(data.dueDate);
             const action = await tx.action.create({
@@ -2223,6 +2247,7 @@ export class AuditsService {
             (data.dueDate !== undefined && !opts.extension && new Date(data.dueDate).getTime() !== action.dueDate.getTime()) ||
             data.firstControllerId !== undefined || data.secondControllerId !== undefined;
         if (action.deletedAt || action.status === 'IPTAL') throw new ConflictException('Silinmiş veya iptal edilmiş aksiyon düzenlenemez.');
+        if (data.dueDate !== undefined && new Date(data.dueDate).getTime() !== action.dueDate.getTime()) assertDueDateNotPast(data.dueDate);
         if (action.deletionRequestedAt) throw new ConflictException('Silme onayı bekleyen aksiyon düzenlenemez.');
         // Bulgu ekranındaki düzenleme (birinci kontrolcü) her zaman maker-checker'a tabidir; aksiyon
         // sorumlusunun ilerleme güncellemesi (progress) yalnız tanım değiştirirse.

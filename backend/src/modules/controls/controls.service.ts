@@ -1069,11 +1069,11 @@ export class ControlsService {
         // ayrımı SYSTEM_ADMIN için de istisnasız uygulanır (kullanıcı talebinde "eğer iş
         // kuralı böyle değilse açıkça raporla" denmişti; en güvenli/tutarlı yorum budur).
         if (test.assigneeId === userId) {
-            throw new BadRequestException('Testi yapan kullanıcı kendi ikinci kontrol onayını veremez.');
+            throw new ForbiddenException('Testi yapan kullanıcı kendi ikinci kontrol onayını veremez.');
         }
         // İkinci kontrolcü atanmışsa yalnızca o kişi (veya admin) onaylayabilir.
         if (test.secondControllerId && test.secondControllerId !== userId && !isAdmin) {
-            throw new BadRequestException('Bu test size atanmış bir onay değil.');
+            throw new ForbiddenException('Bu test size atanmış bir onay değil.');
         }
 
         return this.prisma.$transaction(async (tx) => {
@@ -1102,7 +1102,7 @@ export class ControlsService {
         const approver = await this.prisma.user.findUnique({ where: { id: userId }, select: { role: { select: { name: true } } } });
         const isAdmin = approver?.role?.name === 'SYSTEM_ADMIN';
         if (test.secondControllerId && test.secondControllerId !== userId && !isAdmin) {
-            throw new BadRequestException('Bu test size atanmış bir onay değil.');
+            throw new ForbiddenException('Bu test size atanmış bir onay değil.');
         }
 
         return this.prisma.$transaction(async (tx) => {
