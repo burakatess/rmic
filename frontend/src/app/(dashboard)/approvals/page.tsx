@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback, Suspense } from 'react';
+import { useState, useEffect, useMemo, useCallback, Suspense , useRef } from 'react';
+import { roleDisplayName } from '@/lib/role-labels';
 import Link from 'next/link';
 import api from '@/lib/api';
 import {
@@ -30,7 +31,8 @@ interface PendingApproval {
     evidenceSummary?: string | null;
     completedAt?: string | null;
     assigneeId?: string | null;
-    control: { id: string; controlId: string; name: string; type: string };
+    control: { id: string; controlId: string; name: string; type: string; testSteps?: string | null };
+    stepObservations?: { index: number; observation?: string }[] | null;
     directorate?: { id: string; name: string } | null;
     findings?: { id: string; findingId: string; severity: string }[];
     attachments?: { id: string; originalName: string; mimeType: string; sizeBytes: number }[];
@@ -173,6 +175,26 @@ function ApprovalDetailModal({
                             <p className="text-slate-700 whitespace-pre-wrap">{detail.resultText}</p>
                         </div>
                     )}
+                    {/* Adım gözlemleri: onaycı test sayfasına gitmeden ne gözlendiğini görür. */}
+                    {(() => {
+                        const steps = (detail.control?.testSteps || '').split('\n').map((x: string) => x.trim()).filter(Boolean).map((x: string) => x.replace(/^\d+\s*[.)-]\s*/, ''));
+                        const obs: { index: number; observation?: string }[] = Array.isArray(detail.stepObservations) ? detail.stepObservations : [];
+                        const rows = steps.map((st: string, i: number) => ({ st, ob: obs.find(o => o.index === i)?.observation?.trim() || '' }));
+                        if (!rows.length) return null;
+                        return (
+                            <div>
+                                <p className="text-sm font-semibold text-slate-700 mb-1.5">Adım Gözlemleri</p>
+                                <ol className="space-y-1.5">
+                                    {rows.map((r: { st: string; ob: string }, i: number) => (
+                                        <li key={i} className="px-3 py-2 bg-slate-50 rounded-lg text-xs">
+                                            <p className="font-semibold text-slate-600">{i + 1}. {r.st}</p>
+                                            <p className={r.ob ? 'text-slate-700 whitespace-pre-wrap mt-0.5' : 'text-slate-400 italic mt-0.5'}>{r.ob || 'Gözlem girilmemiş'}</p>
+                                        </li>
+                                    ))}
+                                </ol>
+                            </div>
+                        );
+                    })()}
                     {detail.evidenceSummary && (
                         <div>
                             <p className="text-sm font-semibold text-slate-700 mb-1">Kanıt Özeti</p>
@@ -285,6 +307,17 @@ function ApprovalsContent() {
             .then(r => setTransferCount((Array.isArray(r) ? r : []).filter((x: { requestedBy?: { id?: string } }) => x.requestedBy?.id !== user?.id).length))
             .catch(() => undefined);
     }, [canTransfer, user?.id]);
+
+    // Varsayılan sekme: adres sekme belirtmiyorsa, sayaçlar gelince bekleyen işi olan ilk sekme açılır
+    // (boş "Aksiyon & Takip" sekmesiyle açılıp asıl iş başka sekmede kalmasın). Kullanıcı seçtikten sonra dokunulmaz.
+    const autoTabDone = useRef(!!initialTab);
+    useEffect(() => {
+        if (autoTabDone.current || loading || workflowCount === null || deletionCount === null || (canTransfer && transferCount === null)) return;
+        autoTabDone.current = true;
+        if (workflowCount > 0) return;
+        const next = items.length > 0 ? 'tests' : deletionCount > 0 ? 'deletions' : canTransfer && (transferCount ?? 0) > 0 ? 'transfers' : null;
+        if (next) setTab(next);
+    }, [loading, items.length, workflowCount, deletionCount, transferCount, canTransfer]);
 
     const filtered = useMemo(() => {
         return items.filter(it => {
@@ -399,14 +432,14 @@ function ApprovalsContent() {
                 {([['workflow', 'Aksiyon & Takip', workflowCount], ['tests', 'Kontrol Testleri', loading ? null : items.length], ['deletions', 'Silme Talepleri', deletionCount],
                     ...(canTransfer ? [['transfers', 'Envantere Aktarım', transferCount]] as const : [])] as const).map(([key, label, count]) => (
                     <button key={key} role="tab" type="button" aria-selected={tab === key}
-                        onClick={() => { setTab(key); window.history.replaceState(null, '', key === 'workflow' ? window.location.pathname : `?tab=${key}`); }}
+                        onClick={() => { autoTabDone.current = true; setTab(key); window.history.replaceState(null, '', key === 'workflow' ? window.location.pathname : `?tab=${key}`); }}
                         className={`px-4 py-2 text-sm font-semibold border-b-2 -mb-px ${tab === key ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>
                         {label}{count !== null ? ` (${count})` : ''}
                     </button>
                 ))}
                 <span className="ml-3 px-2 pb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400 border-l border-slate-200">Gönderdiklerim</span>
                 <button role="tab" type="button" aria-selected={tab === 'mine'} data-testid="tab-mine"
-                    onClick={() => { setTab('mine'); window.history.replaceState(null, '', '?tab=mine'); }}
+                    onClick={() => { autoTabDone.current = true; setTab('mine'); window.history.replaceState(null, '', '?tab=mine'); }}
                     className={`px-4 py-2 text-sm font-semibold border-b-2 -mb-px ${tab === 'mine' ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>
                     Taleplerim{mineCount !== null ? ` (${mineCount})` : ''}
                 </button>
@@ -427,7 +460,7 @@ function ApprovalsContent() {
                 <KpiCard title="Bulgulu" value={bulguluCount} variant="critical"
                     active={activeFilters.findingStatus === 'BULGUSU_VAR'}
                     onClick={() => { setActiveFilters(p => ({ ...p, findingStatus: p.findingStatus === 'BULGUSU_VAR' ? '' : 'BULGUSU_VAR' })); setPage(1); }} />
-                <KpiCard title="Rol" value={<span className="text-sm">{user?.role?.name || '—'}</span>} variant="default" />
+                <KpiCard title="Rol" value={<span className="text-sm">{roleDisplayName(user?.role)}</span>} variant="default" />
             </KpiGrid>
 
             {/* Gelişmiş filtre paneli */}

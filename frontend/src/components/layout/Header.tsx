@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
+import { roleDisplayName } from '@/lib/role-labels';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/components/auth';
@@ -138,16 +139,7 @@ export default function Header() {
         window.location.href = '/login';
     };
 
-    const getRoleLabel = (role: string) => {
-        const labels: Record<string, string> = {
-            ADMIN: 'Sistem Yöneticisi',
-            RISK_MANAGER: 'Risk Yöneticisi',
-            AUDITOR: 'Denetçi',
-            CONTROL_OWNER: 'Kontrol Sahibi',
-            VIEWER: 'Görüntüleyici',
-        };
-        return labels[role] || role;
-    };
+
 
     return (
         <header className="fixed top-0 left-64 right-0 z-30 h-16 bg-white border-b border-gray-200 shadow-sm">
@@ -344,7 +336,7 @@ export default function Header() {
                                     {user?.firstName} {user?.lastName}
                                 </p>
                                 <p className="text-xs text-gray-500">
-                                    {user?.role?.name && getRoleLabel(user.role.name)}
+                                    {user?.role?.name && roleDisplayName(user.role)}
                                 </p>
                             </div>
                             <svg className={`w-4 h-4 text-gray-500 transition-transform ${showDropdown ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">

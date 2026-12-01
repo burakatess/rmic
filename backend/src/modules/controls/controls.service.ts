@@ -822,7 +822,9 @@ export class ControlsService {
 
             await tx.auditLog.create({ data: { userId, action: 'FILE_UPLOADED', entityType: 'ControlTestAttachment', entityId: att.id, newValue: { testId, originalName: meta.originalName } } });
 
-            return att;
+            // Liste ekranı yükleyeni gösterir; yanıt da aynı şekli taşısın (yoksa yükleme anında "Bilinmiyor").
+            const uploader = await tx.user.findUnique({ where: { id: userId }, select: { id: true, firstName: true, lastName: true } });
+            return { ...att, uploader };
         });
     }
 
@@ -1285,7 +1287,7 @@ export class ControlsService {
         const test = await this.prisma.controlTest.findUnique({
             where: { id: testId },
             include: {
-                control: { select: { id: true, controlId: true, name: true, type: true, gmy: true } },
+                control: { select: { id: true, controlId: true, name: true, type: true, gmy: true, testSteps: true } },
                 directorate: { select: { id: true, name: true, code: true } },
                 findings: { select: { id: true, findingId: true, severity: true, resolutionStatus: true, summary: true } },
                 referencedFinding: { select: { id: true, findingId: true, status: true, summary: true } },

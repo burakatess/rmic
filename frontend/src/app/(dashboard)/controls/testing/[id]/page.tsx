@@ -433,7 +433,8 @@ export default function ControlTestDetailPage() {
         return n < 0 ? `${Math.abs(n)} gün gecikmiş` : n === 0 ? 'bugün' : `${n} gün sonra`;
     })();
     const control = test.control;
-    const testSteps: string[] = (control.testSteps || '').split('\n').filter((s: string) => s.trim());
+    // Adımlar çoğunlukla "1. …" diye yazılmış; liste zaten numaralandığı için baştaki numara atılır ("1. 1. …" olmaz).
+    const testSteps: string[] = (control.testSteps || '').split('\n').filter((s: string) => s.trim()).map((s: string) => s.trim().replace(/^\d+\s*[.)-]\s*/, ''));
 
     // ── Bölüm A: Kontrol ─────────────────────────────────────────────────────
     const sectionA = (

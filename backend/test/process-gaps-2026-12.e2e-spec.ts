@@ -213,12 +213,17 @@ describe('E2E — süreç senaryo testi düzeltmeleri (2026-12)', () => {
         await http().post(`/controls/tests/${t.id}/attachments`).set(as('other')).send(meta(await upload('other'))).expect(403);
         await http().patch(`/controls/tests/${t.id}/start`).set(as('maker')).expect(200);
         const att = (await http().post(`/controls/tests/${t.id}/attachments`).set(as('maker')).send(meta(await upload('maker'))).expect(201)).body;
+        expect(att.uploader).toMatchObject({ id: id.maker }); // U-9: yükleme anında "Bilinmiyor" görünmez
         await http().delete(`/controls/tests/${t.id}/attachments/${att.id}`).set(as('other')).expect(403);
         await http().patch(`/controls/tests/${t.id}/complete`).set(as('maker')).send({ findingStatus: 'BULGUSU_YOK' }).expect(200);
         // Onay bekleyen testin kanıtı dondurulur (kontrolcü dahil).
         await http().post(`/controls/tests/${t.id}/attachments`).set(as('maker')).send(meta(await upload('maker'))).expect(409);
         await http().delete(`/controls/tests/${t.id}/attachments/${att.id}`).set(as('maker')).expect(409);
         expect(await prisma.controlTestAttachment.count({ where: { controlTestId: t.id } })).toBe(1);
+        // U-10: onay detayı adım metinlerini taşır (onaycı gözlemleri test sayfasına gitmeden görür).
+        await prisma.control.update({ where: { id: c.id }, data: { testSteps: '1. Listeyi al\n2. Onayları kontrol et' } });
+        const detail = (await http().get(`/approvals/${t.id}`).set(as('checker')).expect(200)).body;
+        expect(detail.control.testSteps).toContain('Listeyi al');
     });
 
     it('UI-3 + UI-4. termin yalnız ileri uzatılır; panoda aksiyon sahibine takip "bekle" olarak görünür', async () => {

@@ -96,6 +96,14 @@ Bugün (Aralık 2026) 2026 planı uygularsanız yalnız Aralık dönemine görev
 > - U-3: pasif kullanıcı aksiyon sorumlusu yapılamaz (5 yazma yolu); seçim listeleri yalnız aktif kullanıcı; `/findings/new` sayfasındaki sabit örnek isimler gerçek kullanıcılarla değiştirildi.
 > - U-4: plan ekranı ve iş yükü yalnız gerçekte görevi olan/olacak dönemleri sayar (Aralık'ta 17 → 3).
 > - Kanıt: `process-gaps-2026-12.e2e-spec.ts` U-1/U-3/U-4 (öncesi 3/3 kaldı). E2E 323/323, birim 695/695. Tarayıcıda doğrulandı.
+>
+> **Güncelleme (2026-12-01):** U-6–U-10 düzeltildi → **GEÇTİ** (tarayıcıda doğrulandı; E2E 323/323, birim 695/695).
+> - U-6: iş akışı çubuğundaki her "Onayla" türüne özel açıklamalı onay penceresi açar.
+> - U-7: üst çubuk ve onay kutusunda Türkçe rol adı (`lib/role-labels.ts`); takip sayfasında `COMPLETED` → "Tamamlandı".
+> - U-8: plan gönderene "Onaydan Geri Çek"; onay bekleyen/onaylı planda rozet durum adını gösterir.
+> - U-9: test adımlarında çift numara yok; "Önem Derecesi" zorunlu alanlar bölümünde; kanıt yanıtı yükleyeni içerir.
+> - U-10: onay penceresi adım gözlemlerini gösterir; Talepler & Onaylar bekleyen işi olan ilk sekmeyle açılır; süreç olaylarının denetim izi etiketleri Türkçe.
+> - Not: canlıda BTK.9997, 9998, 9999 kontrollerinin test adımları boş (veri eksikliği; onay penceresinde gözlem listesi bu yüzden çıkmaz).
 
 | # | Önem | Bulgu |
 |---|---|---|

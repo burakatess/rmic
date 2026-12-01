@@ -24,6 +24,9 @@ const ACTION_STATUS: Record<string, { label: string; variant: BV }> = {
     BEKLIYOR: { label: 'Bekliyor', variant: 'neutral' }, DEVAM_EDIYOR: { label: 'Devam ediyor', variant: 'warning' },
     TAMAMLANDI: { label: 'Tamamlandı', variant: 'info' }, YETERSIZ: { label: 'Yetersiz', variant: 'high' },
     KAPATILDI: { label: 'Kapatıldı', variant: 'success' }, IPTAL: { label: 'İptal', variant: 'neutral' },
+    // Eski/İngilizce durum kodları (aksiyon sahibinin "Tamamla"sı COMPLETED yazar) — ham kod gösterilmez.
+    OPEN: { label: 'Açık', variant: 'neutral' }, IN_PROGRESS: { label: 'Devam ediyor', variant: 'warning' },
+    COMPLETED: { label: 'Tamamlandı', variant: 'info' }, CLOSED: { label: 'Kapatıldı', variant: 'success' },
 };
 const APPROVAL: Record<string, string> = { TASLAK: 'Taslak', ONAY_BEKLIYOR: '2. kontrolcü onayında', ONAYLANDI: 'Onaylandı', REDDEDILDI: 'İade edildi' };
 const fmt = (d?: string | null) => (d ? new Date(d).toLocaleDateString('tr-TR') : '—');
