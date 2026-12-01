@@ -263,6 +263,11 @@ export class ActionsService {
         if (action.status === 'KAPATILDI' || action.status === 'CLOSED') {
             throw new BadRequestException('Onaylı biçimde kapatılmış aksiyon yeniden tamamlanamaz.');
         }
+        if (action.status === 'IPTAL') throw new BadRequestException('İptal edilmiş aksiyon tamamlanamaz.');
+        // Aksiyon planı 2. kontrolcü onayından geçmeden uygulanmış sayılamaz (arayüz canComplete ile aynı kural).
+        if (action.approvalState !== 'ONAYLANDI') {
+            throw new BadRequestException('Aksiyon planı henüz onaylanmadı; önce onaya gönderilip onaylanmalı, sonra tamamlanabilir.');
+        }
         const evidenceIds = data.evidenceIds ?? [];
         // "Tamamlandı" — ONAYLI KAPANIŞ DEĞİL. Bulgu kapanışı yalnızca takip
         // onayından geçer (checkAndCloseFindinIfAllActionsClosed KAPATILDI arar).

@@ -818,7 +818,7 @@ export class AnnualPlanService {
         const draft = await this.getOrCreateDraft(year, userId);
         const items = await this.prisma.annualPlanDraftItem.findMany({ where: { draftId: draft.id } });
         if (items.length === 0) {
-            return { toAdd: [], toRemove: [], toModify: [], conflicts: [], missingSchedule: [], assignmentBlocked: [], taskSummary: { toCreate: 0, toCancel: 0, protectedCount: 0 }, blocked: false };
+            return { toAdd: [], toRemove: [], toModify: [], conflicts: [], missingSchedule: [], assignmentBlocked: [], noUpcomingTasks: [], taskSummary: { toCreate: 0, toCancel: 0, protectedCount: 0 }, blocked: false };
         }
 
         const controls = await this.prisma.control.findMany({ where: { id: { in: items.map(i => i.controlId) }, deletedAt: null } });
@@ -829,6 +829,9 @@ export class AnnualPlanService {
         const realScopeByControl = new Map(realScopes.map(s => [s.controlId, s]));
 
         const toAdd: any[] = [], toRemove: any[] = [], toModify: any[] = [], conflicts: any[] = [], missingSchedule: any[] = [], assignmentBlocked: any[] = [];
+        // Uyarı (engel değil): kapsama alınan/değişen periyodik kontrolün bu yıl kalan dönemi yok →
+        // kontrol kapsamda görünür ama görev oluşmaz (ör. Aralık'ta referans ayı Şubat olan 3 aylık kontrol).
+        const noUpcomingTasks: { controlId: string; controlCode: string; name: string; frequency: string }[] = [];
         let taskToCreate = 0, taskToCancel = 0, taskProtected = 0;
 
         for (const item of items) {
@@ -865,6 +868,7 @@ export class AnnualPlanService {
                 // gerçekte oluşmayacak geçmiş dönemleri de sayıp yanlış task sayısı gösterir.
                 const periods = this.controlScopeService.computePeriodsForScope(frequency, year, selectedMonths, item.controlDate, false, referenceMonth);
                 toAdd.push({ controlId: control.id, controlCode: control.controlId, name: control.name, frequency, periodCount: periods.length, assigneeId: effAssigneeId, secondControllerId: effSecondControllerId });
+                if (isPeriodic && periods.length === 0) noUpcomingTasks.push({ controlId: control.id, controlCode: control.controlId, name: control.name, frequency });
                 taskToCreate += periods.length;
             } else if (!item.inScope && realActive) {
                 const pending = await this.controlScopeService.getOngoingTasksRequiringDecision(realScope.id, [], this.prisma);
@@ -891,8 +895,14 @@ export class AnnualPlanService {
                 const existingTasks = await this.prisma.controlTest.findMany({ where: { scopeId: realScope.id } });
                 const cancel = existingTasks.filter(t => t.status === 'BEKLIYOR' && t.periodKey && !newKeys.has(t.periodKey));
                 const existingKeys = new Set(existingTasks.map(t => t.periodKey));
-                const create = newPeriods.filter(p => !existingKeys.has(p.periodKey));
+                // changePeriodicity ile aynı: yalnız bitmemiş dönemlere yeni görev açılır.
+                const create = this.controlScopeService.computePeriodsForScope(frequency, year, selectedMonths, item.controlDate, false, referenceMonth)
+                    .filter(p => !existingKeys.has(p.periodKey));
                 const protectedCount = existingTasks.filter(t => t.status !== 'BEKLIYOR' && t.periodKey && !newKeys.has(t.periodKey)).length;
+                const keptTasks = existingTasks.filter(t => !['IPTAL', 'KAPSAM_DISI'].includes(t.status) && !cancel.includes(t));
+                if (item.inScope && isPeriodic && create.length === 0 && keptTasks.length === 0) {
+                    noUpcomingTasks.push({ controlId: control.id, controlCode: control.controlId, name: control.name, frequency });
+                }
                 toModify.push({
                     controlId: control.id, controlCode: control.controlId, name: control.name,
                     fromFrequency: realScope.frequency, toFrequency: frequency, toCreate: create.length, toCancel: cancel.length, protectedCount,
@@ -920,7 +930,7 @@ export class AnnualPlanService {
         }
 
         return {
-            toAdd, toRemove, toModify, conflicts, missingSchedule, assignmentBlocked,
+            toAdd, toRemove, toModify, conflicts, missingSchedule, assignmentBlocked, noUpcomingTasks,
             taskSummary: { toCreate: taskToCreate, toCancel: taskToCancel, protectedCount: taskProtected },
             blocked: conflicts.length > 0 || missingSchedule.length > 0 || assignmentBlocked.length > 0,
         };

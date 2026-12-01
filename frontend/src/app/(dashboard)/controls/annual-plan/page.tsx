@@ -1110,6 +1110,14 @@ function AnnualPlanPageContent() {
                                 {previewData.missingSchedule.map(c => <p key={c.controlId} className="text-xs text-amber-700">{c.controlCode} — {c.name}</p>)}
                             </div>
                         )}
+                        {(previewData.noUpcomingTasks?.length ?? 0) > 0 && (
+                            <div className="bg-amber-50 border border-amber-200 rounded-lg p-3" data-testid="preview-no-upcoming-tasks">
+                                <p className="text-xs font-bold text-amber-700 mb-1">
+                                    Görev oluşmayacak — bu kontrollerin {year} takviminde kalan dönem yok (geçmiş dönemler için görev açılmaz). Kapsamda görünürler ama test yapılmaz. Referans ayını değiştirin veya sonraki yılın planına alın:
+                                </p>
+                                {previewData.noUpcomingTasks!.map(c => <p key={c.controlId} className="text-xs text-amber-700">{c.controlCode} — {c.name}</p>)}
+                            </div>
+                        )}
                         {previewData.conflicts.some(c => c.type !== 'ASSIGNMENT') && (
                             <div className="bg-red-50 border border-red-200 rounded-lg p-3">
                                 <p className="text-xs font-bold text-red-700 mb-1">Kapsamdan çıkarma engellendi — devam eden görevler var:</p>

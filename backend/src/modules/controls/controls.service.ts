@@ -686,6 +686,19 @@ export class ControlsService {
     }
 
     /**
+     * Testi yalnız atanmış kontrolcü yürütür (başlatma, taslak, bulgu ilişkisi, tamamlama).
+     * Rol/izin tek başına yetmez: başka bir denetçi veya yönetici atanmamış görevi yürütemez;
+     * görev başkasına geçecekse önce yeniden atanır. Atanmamış (plansız) testi başlatan kişi
+     * startTest'te kontrolcü olarak atanır.
+     */
+    private assertExecutor(test: { assigneeId: string | null; secondControllerId: string | null }, userId: string) {
+        this.assertNotChecker(test, userId);
+        if (test.assigneeId && test.assigneeId !== userId) {
+            throw new ForbiddenException('Bu test size atanmadı; yalnız atanmış kontrolcü yürütebilir.');
+        }
+    }
+
+    /**
      * Taslak kaydetme (durum değiştirmez) — iyimser eşzamanlılık kontrolü ile.
      * dto.contentVersion sunucudaki güncel değerle eşleşmezse ConflictException (409):
      * çağıran taraf sessizce üzerine yazmak yerine kullanıcıya açıkça sormalı.
@@ -697,7 +710,7 @@ export class ControlsService {
         if (!['BEKLIYOR', 'DEVAM_EDIYOR', 'GERI_GONDERILDI'].includes(test.status)) {
             throw new ConflictException(`Bu statüdeki (${test.status}) bir testte taslak kaydedilemez.`);
         }
-        this.assertNotChecker(test, userId);
+        this.assertExecutor(test, userId);
         if (typeof dto.contentVersion !== 'number' || dto.contentVersion !== test.contentVersion) {
             throw new ConflictException({
                 message: 'Bu test başka bir oturumda güncellendi. Sayfayı yenileyip devam edin.',
@@ -842,11 +855,15 @@ export class ControlsService {
         const test = await this.prisma.controlTest.findUnique({ where: { id: testId } });
         if (!test) throw new NotFoundException(`Test ${testId} not found`);
         if (test.status !== 'BEKLIYOR') throw new BadRequestException('Test başlatmak için BEKLIYOR statüsünde olmalı.');
-        this.assertNotChecker(test, userId);
+        this.assertExecutor(test, userId);
 
         // Durum koşulu UPDATE içinde + denetim kaydı aynı transaction'da (atomik, yarışa dayanıklı).
+        // Atanmamış testi başlatan kişi kontrolcü olur (sonraki adımlar assertExecutor'dan geçsin).
         return this.prisma.$transaction(async (tx) => {
-            const res = await tx.controlTest.updateMany({ where: { id: testId, status: 'BEKLIYOR' }, data: { status: 'DEVAM_EDIYOR' } });
+            const res = await tx.controlTest.updateMany({
+                where: { id: testId, status: 'BEKLIYOR', assigneeId: test.assigneeId },
+                data: { status: 'DEVAM_EDIYOR', ...(test.assigneeId ? {} : { assigneeId: userId }) },
+            });
             if (res.count !== 1) throw new ConflictException('Test bu sırada başka bir işlemle değişti; başlatılmadı.');
             await logTransition(tx, { entityType: 'CONTROL_TEST', entityId: testId, action: 'START', from: 'BEKLIYOR', to: 'DEVAM_EDIYOR', userId, reason: null });
             await tx.auditLog.create({
@@ -933,7 +950,7 @@ export class ControlsService {
         if (!['BEKLIYOR', 'DEVAM_EDIYOR', 'GERI_GONDERILDI'].includes(test.status)) {
             throw new ConflictException('Bulgu ilişkisi yalnız yürütülmekte olan testte değiştirilebilir (onaya gönderilmiş/onaylı test dondurulmuştur).');
         }
-        this.assertNotChecker(test, userId);
+        this.assertExecutor(test, userId);
         const ids = [...new Set(findingIds)];
         if (ids.length > 50) throw new BadRequestException('Bir teste en fazla 50 bulgu bağlanabilir.');
         if (ids.length) {
@@ -961,7 +978,7 @@ export class ControlsService {
         if (!['DEVAM_EDIYOR', 'GERI_GONDERILDI'].includes(test.status)) {
             throw new BadRequestException(`Test tamamlanmak için DEVAM_EDIYOR veya GERI_GONDERILDI statüsünde olmalı. Mevcut: ${test.status}`);
         }
-        this.assertNotChecker(test, userId);
+        this.assertExecutor(test, userId);
 
         // ── Madde 6: Açık bulguya referans ile ilerletme ────────────────────────
         if (data.referencedFindingId) {

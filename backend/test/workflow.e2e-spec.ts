@@ -1912,7 +1912,8 @@ describe('E2E — Bulgu/Aksiyon/Takip Workflow Zinciri', () => {
 
         it('GET /approvals/my-pending yalnızca kendi üzerindeki bekleyen onayları döner', async () => {
             const { controlTestId: mineId } = await setupControlTest({ secondControllerId: managerUserId });
-            const { controlTestId: othersId } = await setupControlTest({ secondControllerId: adminUserId });
+            // Testi yalnız atanmış kontrolcü yürütür: bu testin kontrolcüsü yönetici.
+            const { controlTestId: othersId } = await setupControlTest({ secondControllerId: adminUserId, assigneeId: managerUserId });
 
             // Testi ikinci kontrolcüsü yürütemez (maker/checker) — her testi diğer kullanıcı yürütür.
             for (const [id, makerToken] of [[mineId, adminToken], [othersId, managerToken]]) {

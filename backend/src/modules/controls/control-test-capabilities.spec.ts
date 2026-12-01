@@ -24,4 +24,14 @@ describe('controlTestCapabilities — test sayfası yetenekleri servis kurallar�
         expect(controlTestCapabilities(open, auditor)).toMatchObject({ canEditContent: true, canComplete: true });
         expect(controlTestCapabilities({ status: 'BEKLIYOR' }, { id: 'v', role: 'VIEWER', permissions: ['control:view'] }).canStart).toBe(false);
     });
+
+    it('yalnız atanmış kontrolcü yürütür; başka denetçi veya yönetici atanmamış görevi yürütemez', () => {
+        const waiting = { status: 'BEKLIYOR', assigneeId: 'maker', secondControllerId: 'checker' };
+        const otherAuditor = { id: 'aud2', role: 'AUDITOR', permissions: ['control:test'] };
+        expect(controlTestCapabilities(waiting, auditor).canStart).toBe(true);
+        expect(controlTestCapabilities(waiting, otherAuditor)).toMatchObject({ canStart: false, canEditContent: false });
+        expect(controlTestCapabilities({ ...waiting, status: 'DEVAM_EDIYOR' }, otherRcm)).toMatchObject({ canEditContent: false, canComplete: false });
+        // Atanmamış (plansız) test: yürütme izni olan başlatabilir ve kontrolcü olur.
+        expect(controlTestCapabilities({ status: 'BEKLIYOR', assigneeId: null, secondControllerId: 'checker' }, otherAuditor).canStart).toBe(true);
+    });
 });
