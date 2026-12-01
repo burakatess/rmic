@@ -70,3 +70,46 @@ Kayıt kapsamı (`RECORD_SCOPE_ENFORCEMENT`) canlıyla aynı: **kapalı**.
 ## Kendi testiniz için not
 
 Bugün (Aralık 2026) 2026 planı uygularsanız yalnız Aralık dönemine görev düşer. 3 aylık / yıllık kontrollerde **referans ayı Aralık** seçin veya **2027** planını kullanın; aksi halde kontrol kapsamda görünür ama görevi olmaz (madde 4).
+
+---
+
+# Arayüz Senaryo Testi (tarayıcı, 2026-12-01)
+
+**Ortam:** Canlı verinin kopyası (`grc_verify`) + izole backend :3005 + izole frontend :3002 (üretim derlemesi), kayıt kapsamı **açık**, canlıdaki aktif/pasif kullanıcılar ve birim üyelikleri birebir.
+**Akış:** giriş → yıllık plan (kapsama alma, atama, önizleme, onaya gönderme, onay, uygulama) → kontrol testi (başlatma, otomatik kayıt, kanıt yükleme, tamamlama, geri gönderme, düzeltme, onay) → testten bulgu → mutabakat (gönder, birim cevabı, onay) → aksiyon planı onayı → birim kullanıcısının aksiyonu tamamlaması → takip değerlendirmesi ve onayı → kapanış önerisi ve onayı. Roller: Ahmet Yılmaz, test2 (yönetici), Mehmet Demir, test3 (denetçi), test4 (denetlenen birim), Burak Ateş (admin).
+
+## Arayüzde bulunan ve DÜZELTİLEN hatalar
+
+| # | Bulgu | Düzeltme | Kanıt |
+|---|---|---|---|
+| UI-1 | Atanmamış denetçi başkasının testinde "Başlat" düğmesini görüyordu (iş akışı çubuğu yalnız izne bakıyordu; arka uç zaten engelliyordu). | `workflow.service.ts` öneri kuralı atanan kişiyi de kontrol eder. | e2e `UI-1`; tarayıcıda düğme kayboldu. |
+| UI-2 | **Atanmamış denetçi başkasının testine kanıt ekleyebiliyor / silebiliyordu**; onay bekleyen testin kanıtı da değişebiliyordu. | Kanıt ekle/düzenle/sil yalnız atanmış kontrolcü ve yürütülen testte (`assertEvidenceEditable`); arayüzde kanıt alanı kapalı + açıklama. | e2e `UI-2`; tarayıcıda alan kapalı. |
+| UI-3 | Aksiyon sahibi için **termin uzatma ekranı yoktu** (API vardı, arayüz yoktu); API geriye "uzatma"ya da izin veriyordu. | Aksiyon sayfasına "Termin Uzat" penceresi (tarih + zorunlu gerekçe); arka uçta yeni termin mevcut terminden sonra olmalı. | e2e `UI-3`; tarayıcıda 21.12 → 10.01 uzatıldı, takip planı birlikte taşındı. |
+| UI-4 | Panoda aksiyon sahibine takip "Takibi değerlendir" olarak görünüyordu (yapamayacağı iş); bağlantı listeye gidiyordu. | Etiket bakana göre: değerlendiren / 2. kontrolcü / "İç kontrol değerlendirmesini bekle"; bağlantı takip detayına. | e2e `UI-4`; tarayıcıda doğrulandı. |
+| UI-5 | Birim cevabı boşken hata "birimCevabi should not be empty" (İngilizce, teknik); termin uzatma gerekçesi hatası İngilizce. | Türkçe mesajlar. | — |
+
+## Arayüzde bulunan, AÇIK kalanlar
+
+> **Güncelleme (2026-12-01):** U-1–U-4 düzeltildi → **GEÇTİ**.
+> - U-1: kimlik uçlarındaki 401 yönlendirme yerine mesaj olarak gösterilir (şifre değiştirmede yenile→tekrar dene döngüsü de kapandı); giriş hatası Türkçe.
+> - U-2: `docker-compose.yml` `NEXT_PUBLIC_SHOW_DEMO_LOGIN: "false"`.
+> - U-3: pasif kullanıcı aksiyon sorumlusu yapılamaz (5 yazma yolu); seçim listeleri yalnız aktif kullanıcı; `/findings/new` sayfasındaki sabit örnek isimler gerçek kullanıcılarla değiştirildi.
+> - U-4: plan ekranı ve iş yükü yalnız gerçekte görevi olan/olacak dönemleri sayar (Aralık'ta 17 → 3).
+> - Kanıt: `process-gaps-2026-12.e2e-spec.ts` U-1/U-3/U-4 (öncesi 3/3 kaldı). E2E 323/323, birim 695/695. Tarayıcıda doğrulandı.
+
+| # | Önem | Bulgu |
+|---|---|---|
+| U-1 | Orta | **Hatalı şifrede hata mesajı görünmüyor**: 401 genel "oturum doldu" yönlendirmesine düşüp giriş sayfası yeniden yükleniyor (`lib/api.ts`). |
+| U-2 | Orta (güvenlik) | Giriş ekranında "Hızlı Demo Erişimi" kutusu demo hesapları ve ortak şifreyi gösteriyor; canlı `docker-compose.yml`'de `NEXT_PUBLIC_SHOW_DEMO_LOGIN: "true"`. |
+| U-3 | Orta | **Pasif kullanıcılar aksiyon sorumlusu seçilebiliyor** (Fatma Kaya, Emre Arslan, Selin Doğan listede; arka uç da yalnız varlık kontrol ediyor). |
+| U-4 | Orta | Yıllık plan ekranı "Planlanan Test / Toplam Task" sayılarında geçmiş dönemleri de sayıyor (17 gösteriyor, gerçekte 3 görev oluştu) — önizleme doğru, ekran yanıltıcı. |
+| U-5 | Karar | Bulgu formu en az 1 aksiyonu zorunlu tutuyor; API ve süreç akışı aksiyonu mutabakat sonrası öngörüyor. |
+| U-6 | Düşük | Test ve takip onayı tek tıkla, onay penceresi olmadan yapılıyor (aksiyon ve kapanış onayında pencere var). |
+| U-7 | Düşük | Rol ham kodla görünüyor (üst çubukta "RISK_CONTROL_MANAGER", "AUDITEE"; onay kutusundaki "Rol" kartı); takip sayfasında aksiyon durumu "COMPLETED". |
+| U-8 | Düşük | Plan gönderen kişi kendi planına "Değişiklik İste" görüyor (fiilen geri çekme; etiket yanıltıcı). Onay bekleyen planda durum rozeti "Değişiklik Var". |
+| U-9 | Düşük | Test adımları çift numaralı ("1. 1. …"); "Önem Derecesi *" zorunlu ama "İsteğe Bağlı Alanlar" bölümünde; kanıt yükleyen ilk anda "Bilinmiyor". |
+| U-10 | Düşük | Onay penceresi (Talepler & Onaylar) adım gözlemlerini ve kanıt dosyalarını göstermiyor; onaycı test sayfasına ayrıca gitmeli. Varsayılan sekme boş sekmeyle açılıyor. Denetim izinde bazı olaylar (`ACTION_APPROVE`, `ACTION_SUBMIT`) ham kodla. |
+
+## Arayüzde GEÇEN akışlar (özet)
+
+Giriş; yıllık plan kapsama alma, kontrolcü listeleri (pasif/yetkisiz kişiler yok), önizleme (3 görev doğru), gönderen kendi planını onaylayamaz, onay notu, uygulama; test otomatik kayıt (Türkçe karakter dahil), izin verilmeyen dosya reddi, geri gönderme gerekçesi zorunlu, gerekçe bandı ve bildirim, yeniden onay, atanmamış yöneticide "Onayla" yok; testten bulgu (boş form, geçmiş termin reddi, yarım kayıt oluşmuyor); mutabakat adımları ve gönderende onay düğmesi yok; aksiyon planı onayı; birim kullanıcısı yalnız kendi işini görüyor ve tamamlıyor; takip "Yeterli" → onay → aksiyon kapandı; kapanış önerisi (gerekçe zorunlu) → onay → bulgu kapandı, düzenleme kapandı. E2E 320/320, birim 695/695.

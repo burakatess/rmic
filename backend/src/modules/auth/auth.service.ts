@@ -31,21 +31,21 @@ export class AuthService {
 
         if (!user || !user.isActive) {
             await this.logFailedLogin(id, user ? 'INACTIVE_USER' : 'UNKNOWN_USER', user?.id);
-            throw new UnauthorizedException('Invalid credentials');
+            throw new UnauthorizedException('E-posta/kullanıcı adı veya şifre hatalı.');
         }
 
         if (user.authSource === 'LDAP') {
             const conn = user.ldapConnection;
             if (!conn || !conn.isActive || !user.ldapUsername) {
                 await this.logFailedLogin(id, 'LDAP_CONNECTION_INACTIVE', user.id);
-                throw new UnauthorizedException('Invalid credentials');
+                throw new UnauthorizedException('E-posta/kullanıcı adı veya şifre hatalı.');
             }
             let result;
             try { result = await this.ldap.authenticate(this.ldap.settingsOf(conn), user.ldapUsername, password, user.ldapDn); }
             catch { result = { ok: false as const, reason: 'UNAVAILABLE' as const }; }
             if (!result.ok) {
                 await this.logFailedLogin(id, result.reason === 'INVALID_PASSWORD' ? 'INVALID_PASSWORD' : result.reason === 'USER_NOT_FOUND' ? 'LDAP_USER_NOT_FOUND' : 'LDAP_UNAVAILABLE', user.id, 'LDAP');
-                throw new UnauthorizedException('Invalid credentials');
+                throw new UnauthorizedException('E-posta/kullanıcı adı veya şifre hatalı.');
             }
             if (result.dn !== user.ldapDn) {
                 // Dizinde taşınan kullanıcının güncel DN'i (bir sonraki girişte servis araması başarısızsa yedek).
@@ -57,7 +57,7 @@ export class AuthService {
         const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
         if (!isPasswordValid) {
             await this.logFailedLogin(id, 'INVALID_PASSWORD', user.id);
-            throw new UnauthorizedException('Invalid credentials');
+            throw new UnauthorizedException('E-posta/kullanıcı adı veya şifre hatalı.');
         }
 
         return user;
@@ -150,13 +150,13 @@ export class AuthService {
             });
 
             if (!storedToken || storedToken.expiresAt < new Date() || storedToken.userId !== payload.sub) {
-                throw new UnauthorizedException('Invalid refresh token');
+                throw new UnauthorizedException('Oturum yenilenemedi; lütfen yeniden giriş yapın.');
             }
 
             // Pasif kullanıcı refresh ile yeni oturum alamaz; kalan tüm refresh token'ları iptal edilir.
             if (!storedToken.user.isActive) {
                 await this.prisma.refreshToken.deleteMany({ where: { userId: storedToken.userId } });
-                throw new UnauthorizedException('Invalid refresh token');
+                throw new UnauthorizedException('Oturum yenilenemedi; lütfen yeniden giriş yapın.');
             }
 
             // Tek kullanımlık rotasyon: aynı token'la eşzamanlı iki istekten yalnızca biri
@@ -165,13 +165,13 @@ export class AuthService {
                 where: { id: storedToken.id },
             });
             if (consumed.count !== 1) {
-                throw new UnauthorizedException('Invalid refresh token');
+                throw new UnauthorizedException('Oturum yenilenemedi; lütfen yeniden giriş yapın.');
             }
 
             // Generate new tokens
             return this.generateTokens(storedToken.user);
         } catch {
-            throw new UnauthorizedException('Invalid refresh token');
+            throw new UnauthorizedException('Oturum yenilenemedi; lütfen yeniden giriş yapın.');
         }
     }
 

@@ -55,7 +55,7 @@ const MONTH_ABBR_TR = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu',
 // Yalnızca GÖSTERİM amaçlı; kalıcı hesap her zaman backend'de yapılır.
 function describeSchedule(row: AnnualPlanRow): string {
     switch (row.effectiveFrequency) {
-        case 'MONTHLY': return 'Her ay (12 task) — otomatik';
+        case 'MONTHLY': return 'Her ay — otomatik';
         case 'WEEKLY': return 'Her Cuma — otomatik';
         case 'DAILY': return 'Otomatik task üretilmiyor';
         case 'QUARTERLY':

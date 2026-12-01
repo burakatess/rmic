@@ -19,6 +19,23 @@ interface WorkloadRow {
     controlDate: Date | null;
     /** Yıla özel referans ay (QUARTERLY/SEMI_ANNUAL/ANNUAL). Verilmezse takvim-sabit varsayılan aylar kullanılır. */
     referenceMonth?: number | null;
+    /** Kapsamda zaten görevi olan dönemler (periodKey) — geçmiş olsa da sayılır. */
+    existingPeriodKeys?: string[];
+}
+
+/**
+ * Plan ekranında sayılan dönemler = gerçekte görevi olan veya olacak dönemler. `now` verilirse içinde
+ * bulunulan yılın BİTMİŞ dönemleri, görevi yoksa sayılmaz (uygulama/revizyon geçmiş dönem için görev
+ * açmaz — control-scope.service computePeriodsForScope). `now` verilmezse saf takvim (birim testleri).
+ */
+export function countablePeriods(
+    row: { frequency: ControlFrequency; selectedMonths: string[]; controlDate: Date | null; referenceMonth?: number | null; existingPeriodKeys?: string[] },
+    year: number, now?: Date,
+) {
+    const periods = computeScopePeriods(row.frequency, year, { selectedMonths: row.selectedMonths, controlDate: row.controlDate, referenceMonth: row.referenceMonth });
+    if (!now || year !== now.getFullYear()) return periods;
+    const existing = new Set(row.existingPeriodKeys ?? []);
+    return periods.filter(p => p.end >= now || existing.has(p.periodKey));
 }
 
 export interface WorkloadResult {
@@ -39,7 +56,7 @@ export interface WorkloadResult {
  * 11-12, aynı hesaplama çıktısı şartı). `computeScopePeriods` DIŞINDA yeni
  * bir dönem hesaplama mantığı YOKTUR.
  */
-export function computeWorkload(rows: WorkloadRow[], year: number): WorkloadResult {
+export function computeWorkload(rows: WorkloadRow[], year: number, now?: Date): WorkloadResult {
     const byMonth = new Array(12).fill(0);
     const byFrequency: Record<string, number> = {};
     let totalTasks = 0, adHocCount = 0, missingScheduleCount = 0, dailyExcludedCount = 0;
@@ -54,7 +71,7 @@ export function computeWorkload(rows: WorkloadRow[], year: number): WorkloadResu
         }
         if (row.frequency === 'DAILY') { dailyExcludedCount++; continue; }
 
-        const periods = computeScopePeriods(row.frequency, year, { selectedMonths: row.selectedMonths, controlDate: row.controlDate, referenceMonth: row.referenceMonth });
+        const periods = countablePeriods(row, year, now);
         totalTasks += periods.length;
         for (const p of periods) byMonth[p.targetDate.getMonth()] += 1;
     }
@@ -93,7 +110,7 @@ export interface WorkloadByAssigneeResult {
  * task yalnızca kendi assignee'sinin taskCount'una, kendi secondController'ının
  * reviewCount'una eklenir (aynı task iki farklı sayaca girer, "iki task" olmaz).
  */
-export function computeWorkloadByAssignee(rows: AssigneeWorkloadRow[], year: number): WorkloadByAssigneeResult {
+export function computeWorkloadByAssignee(rows: AssigneeWorkloadRow[], year: number, now?: Date): WorkloadByAssigneeResult {
     const byAssignee = new Map<string, AssigneeWorkloadEntry>();
     const bySecondController = new Map<string, number>();
     let unassignedControlCount = 0, unassignedTaskCount = 0;
@@ -114,7 +131,7 @@ export function computeWorkloadByAssignee(rows: AssigneeWorkloadRow[], year: num
         } else if (row.frequency === 'DAILY') {
             taskCount = 0;
         } else {
-            const periods = computeScopePeriods(row.frequency, year, { selectedMonths: row.selectedMonths, controlDate: row.controlDate, referenceMonth: row.referenceMonth });
+            const periods = countablePeriods(row, year, now);
             taskCount = periods.length;
             monthsHit = periods.map(p => p.targetDate.getMonth());
         }
@@ -609,7 +626,14 @@ export class AnnualPlanService {
         const realScopesThisYear = await this.prisma.controlYearScope.findMany({
             where: { year, controlId: { in: allControls.map(c => c.id) }, status: 'ACTIVE' },
         });
-        const realScopeByControl = new Map(realScopesThisYear.map(s => [s.controlId, s]));
+        // Kapsamda zaten görevi olan dönemler: plan ekranı geçmiş dönemleri yalnız görevi varsa sayar.
+        const scopeTasks = realScopesThisYear.length ? await this.prisma.controlTest.findMany({
+            where: { scopeId: { in: realScopesThisYear.map(s => s.id) }, deletedAt: null, status: { notIn: ['IPTAL', 'KAPSAM_DISI'] }, periodKey: { not: null } },
+            select: { scopeId: true, periodKey: true },
+        }) : [];
+        const keysByScope = new Map<string, string[]>();
+        for (const t of scopeTasks) keysByScope.set(t.scopeId!, [...(keysByScope.get(t.scopeId!) ?? []), t.periodKey!]);
+        const realScopeByControl = new Map(realScopesThisYear.map(s => [s.controlId, { ...s, taskPeriodKeys: keysByScope.get(s.id) ?? [] }]));
 
         return { resolved, scopeOptions, draft, allControls, draftByControl, realScopeByControl };
     }
@@ -644,8 +668,9 @@ export class AnnualPlanService {
                 (realScope && draftItem.assigneeId !== undefined && draftItem.assigneeId !== realScope.assigneeId) ||
                 (realScope && draftItem.secondControllerId !== undefined && draftItem.secondControllerId !== realScope.secondControllerId)
             );
+            const existingPeriodKeys: string[] = realScope?.taskPeriodKeys ?? [];
             const plannedTestCount = inScope && !isAdHoc && !isDaily
-                ? computeScopePeriods(effFrequency, year, { selectedMonths: effMonths, controlDate: effControlDate, referenceMonth: effReferenceMonth }).length
+                ? countablePeriods({ frequency: effFrequency, selectedMonths: effMonths, controlDate: effControlDate, referenceMonth: effReferenceMonth, existingPeriodKeys }, year, new Date()).length
                 : (inScope && isAdHoc ? 1 : 0);
             return {
                 controlId: c.id, controlCode: c.controlId, name: c.name, description: c.description,
@@ -654,7 +679,7 @@ export class AnnualPlanService {
                 inScope, effectiveFrequency: effFrequency, effectiveReferenceMonth: effReferenceMonth,
                 effectiveSelectedMonths: effMonths, effectiveControlDate: effControlDate,
                 assigneeId: effAssigneeId, secondControllerId: effSecondControllerId,
-                assignmentComplete, plannedTestCount,
+                assignmentComplete, plannedTestCount, existingPeriodKeys,
                 isAdHoc, missingSchedule, changedInDraft: !!changed,
                 pendingAction: draftItem ? (draftItem.inScope === !!realScope ? (changed ? 'MODIFY' : 'NONE') : (draftItem.inScope ? 'ADD' : 'REMOVE')) : 'NONE',
             };
@@ -671,8 +696,9 @@ export class AnnualPlanService {
         const effectiveRows = this.buildEffectiveRows(allControls, draftByControl, realScopeByControl, year);
         const workloadRows: WorkloadRow[] = effectiveRows.filter(r => r.inScope).map(r => ({
             controlId: r.controlId, frequency: r.effectiveFrequency, selectedMonths: r.effectiveSelectedMonths, referenceMonth: r.effectiveReferenceMonth, controlDate: r.effectiveControlDate,
+            existingPeriodKeys: r.existingPeriodKeys,
         }));
-        const workload = computeWorkload(workloadRows, year);
+        const workload = computeWorkload(workloadRows, year, new Date());
         const changedCount = effectiveRows.filter(r => r.changedInDraft).length;
 
         // ── YUMUŞAK (tablo görünümü) filtreler — yalnızca `rows`u daraltır,
@@ -797,8 +823,9 @@ export class AnnualPlanService {
         const rows: AssigneeWorkloadRow[] = effectiveRows.map(r => ({
             controlId: r.controlId, frequency: r.effectiveFrequency, selectedMonths: r.effectiveSelectedMonths, referenceMonth: r.effectiveReferenceMonth,
             controlDate: r.effectiveControlDate, assigneeId: r.assigneeId, secondControllerId: r.secondControllerId,
+            existingPeriodKeys: r.existingPeriodKeys,
         }));
-        const result = computeWorkloadByAssignee(rows, year);
+        const result = computeWorkloadByAssignee(rows, year, new Date());
 
         const userIds = [...new Set([...result.byAssignee.map(a => a.userId), ...result.bySecondController.map(a => a.userId)])];
         const users = userIds.length > 0

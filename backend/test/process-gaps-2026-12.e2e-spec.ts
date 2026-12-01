@@ -1,4 +1,7 @@
 import request from 'supertest';
+import { unlink } from 'fs/promises';
+import { join } from 'path';
+import { UPLOAD_ROOT } from '../src/modules/uploads/uploads.controller';
 import { INestApplication } from '@nestjs/common';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { createTestApp } from './helpers/test-app';
@@ -13,6 +16,14 @@ import { resetDatabase, seedRoles, createTestUser, createTestControl, createTest
  *  6. Yeni/değişen aksiyon termini bugünden önce olamaz.
  *  7. Mutabakat adımları denetim izine açık olay adlarıyla yazılır (SIEM).
  *  8. Atanmamış onaycı / kendi testini onaylayan 403 alır (400 değil).
+ * Arayüz testinde bulunanlar (2026-12-01):
+ *  UI-1. İş akışı çubuğu "Başlat/Tamamla"yı yalnız atanmış kontrolcüye önerir.
+ *  UI-2. Test kanıtı yalnız atanmış kontrolcü tarafından ve test yürütülürken eklenir/silinir.
+ *  UI-3. Termin uzatma yalnız ileri tarihe (mevcut terminden sonra).
+ *  UI-4. Panoda aksiyon sahibine takip "değerlendir" değil "iç kontrol değerlendirmesini bekle" olarak görünür.
+ *  U-1. Hatalı girişte okunur Türkçe mesaj (401).
+ *  U-3. Pasif kullanıcı aksiyon sorumlusu yapılamaz.
+ *  U-4. Plan ekranı bu yılın bitmiş ve görevi olmayan dönemlerini saymaz.
  */
 describe('E2E — süreç senaryo testi düzeltmeleri (2026-12)', () => {
     let app: INestApplication;
@@ -53,7 +64,11 @@ describe('E2E — süreç senaryo testi düzeltmeleri (2026-12)', () => {
             tok[key] = (await http().post('/auth/login').send({ email: `pg-${key}@e2e.local`, password: E2E_TEST_PASSWORD }).expect(200)).body.accessToken;
         }
     });
-    afterAll(async () => { await app.close(); });
+    const uploaded: string[] = [];
+    afterAll(async () => {
+        await Promise.all(uploaded.map(f => unlink(join(UPLOAD_ROOT, f)).catch(() => undefined)));
+        await app.close();
+    });
 
     it('1. kontrol testini yalnız atanmış kontrolcü yürütür', async () => {
         const c = await createTestControl(prisma, { ownerId: id.planner });
@@ -178,5 +193,98 @@ describe('E2E — süreç senaryo testi düzeltmeleri (2026-12)', () => {
         await http().patch(`/controls/tests/${t.id}/return`).set(as('approver')).send({ reason: 'Deneme' }).expect(403);
         expect((await prisma.controlTest.findUniqueOrThrow({ where: { id: t.id } })).status).toBe('TAMAMLANDI');
         await http().patch(`/controls/tests/${t.id}/approve`).set(as('checker')).expect(200);
+    });
+
+    it('UI-1 + UI-2. iş akışı önerisi ve kanıt yetkisi yalnız atanmış kontrolcüde', async () => {
+        const c = await createTestControl(prisma, { ownerId: id.planner });
+        const t = await createTestControlTest(prisma, { controlId: c.id, assigneeId: id.maker, secondControllerId: id.checker });
+        const hints = async (who: string) => ((await http().get(`/workflow/CONTROL_TEST/${t.id}`).set(as(who)).expect(200)).body.actions ?? []).map((a: any) => a.action);
+        expect(await hints('maker')).toContain('START');
+        expect(await hints('other')).not.toContain('START');
+        expect(await hints('approver')).not.toContain('START');
+
+        const upload = async (who: string) => {
+            const r = await http().post('/uploads').set(as(who))
+                .attach('file', Buffer.from('%PDF-1.7 kanit'), { filename: 'kanit.pdf', contentType: 'application/pdf' }).expect(201);
+            uploaded.push(r.body.fileName);
+            return r.body;
+        };
+        const meta = (u: any) => ({ uploadId: u.uploadId, fileName: u.fileName, originalName: u.originalName, mimeType: u.mimeType, sizeBytes: u.sizeBytes });
+        await http().post(`/controls/tests/${t.id}/attachments`).set(as('other')).send(meta(await upload('other'))).expect(403);
+        await http().patch(`/controls/tests/${t.id}/start`).set(as('maker')).expect(200);
+        const att = (await http().post(`/controls/tests/${t.id}/attachments`).set(as('maker')).send(meta(await upload('maker'))).expect(201)).body;
+        await http().delete(`/controls/tests/${t.id}/attachments/${att.id}`).set(as('other')).expect(403);
+        await http().patch(`/controls/tests/${t.id}/complete`).set(as('maker')).send({ findingStatus: 'BULGUSU_YOK' }).expect(200);
+        // Onay bekleyen testin kanıtı dondurulur (kontrolcü dahil).
+        await http().post(`/controls/tests/${t.id}/attachments`).set(as('maker')).send(meta(await upload('maker'))).expect(409);
+        await http().delete(`/controls/tests/${t.id}/attachments/${att.id}`).set(as('maker')).expect(409);
+        expect(await prisma.controlTestAttachment.count({ where: { controlTestId: t.id } })).toBe(1);
+    });
+
+    it('UI-3 + UI-4. termin yalnız ileri uzatılır; panoda aksiyon sahibine takip "bekle" olarak görünür', async () => {
+        const f = await http().post('/findings').set(as('maker')).send({
+            description: 'Uzatma ve pano etiketi için bulgu açıklaması', summary: 'Uzatma', severity: 'HIGH',
+            firstControllerId: id.maker, secondControllerId: id.checker,
+        }).expect(201);
+        const a = await http().post(`/findings/${f.body.id}/actions`).set(as('maker')).send({ description: 'Uzatılacak aksiyon', ownerId: id.owner, dueDate: day(20), firstControllerId: id.maker, secondControllerId: id.checker }).expect(201);
+        await http().post(`/workflow/ACTION/${a.body.id}/transition`).set(as('maker')).send({ action: 'COMPLETE' }).expect(201);
+        await http().post(`/workflow/ACTION/${a.body.id}/transition`).set(as('checker')).send({ action: 'APPROVE' }).expect(201);
+        const r = await http().post(`/actions/${a.body.id}/extend`).set(as('owner')).send({ newDueDate: day(10), reason: 'Öne çekme denemesi' }).expect(400);
+        expect(r.body.message).toContain('mevcut terminden sonra');
+        await http().post(`/actions/${a.body.id}/extend`).set(as('owner')).send({ newDueDate: day(30), reason: '' }).expect(400);
+        await http().post(`/actions/${a.body.id}/extend`).set(as('owner')).send({ newDueDate: day(30), reason: 'Tedarikçi gecikmesi' }).expect(201);
+
+        // Test fixture'ındaki AUDITEE/RCM rolleri panoyu içermiyor; gerçek rol tanımıyla (system-roles.ts) hizala.
+        for (const r of await prisma.role.findMany({ where: { name: { in: ['AUDITEE', 'RISK_CONTROL_MANAGER'] } } })) {
+            await prisma.role.update({ where: { id: r.id }, data: { permissions: [...(r.permissions as string[]), 'dashboard:view'] } });
+        }
+        for (const key of ['owner', 'checker']) { // izinler token'a girişte yazılır
+            tok[key] = (await http().post('/auth/login').send({ email: `pg-${key}@e2e.local`, password: E2E_TEST_PASSWORD }).expect(200)).body.accessToken;
+        }
+        const items = async (who: string) => {
+            const res = await http().get('/dashboard/work-items?scope=MINE&includeCarryover=true').set(as(who));
+            if (res.status !== 200) throw new Error(`${who}: ${res.status} ${JSON.stringify(res.body)}`);
+            return res.body;
+        };
+        const fuRow = (body: any) => (body.items ?? body.data ?? body).find((i: any) => i.type === 'FOLLOWUP');
+        const ownerRow = fuRow(await items('owner'));
+        expect(ownerRow?.expectedAction.label).toBe('İç kontrol değerlendirmesini bekle');
+        expect(ownerRow?.expectedAction.href).toMatch(/^\/follow-ups\/.+/);
+        expect(fuRow(await items('checker'))?.expectedAction.label).toBe('Takip onayını ver');
+    });
+    it('U-1. hatalı girişte Türkçe mesaj döner', async () => {
+        const r = await http().post('/auth/login').send({ email: 'pg-maker@e2e.local', password: 'yanlis-sifre' }).expect(401);
+        expect(r.body.message).toBe('E-posta/kullanıcı adı veya şifre hatalı.');
+    });
+
+    it('U-3. pasif kullanıcı aksiyon sorumlusu yapılamaz; mevcut pasif sorumlulu aksiyon düzenlenebilir', async () => {
+        const roles = await prisma.role.findUniqueOrThrow({ where: { name: 'AUDITEE' } });
+        const passive = await createTestUser(prisma, roles.id, { email: 'pg-passive@e2e.local' });
+        await prisma.user.update({ where: { id: passive.id }, data: { isActive: false } });
+        const f = await http().post('/findings').set(as('maker')).send({
+            description: 'Pasif sorumlu doğrulaması için bulgu açıklaması', summary: 'Pasif', severity: 'HIGH',
+            firstControllerId: id.maker, secondControllerId: id.checker,
+        }).expect(201);
+        const r = await http().post(`/findings/${f.body.id}/actions`).set(as('maker')).send({ description: 'Pasif kişiye aksiyon', ownerId: passive.id, dueDate: day(10) }).expect(400);
+        expect(r.body.message).toContain('pasif');
+        const a = await http().post(`/findings/${f.body.id}/actions`).set(as('maker')).send({ description: 'Aktif kişiye aksiyon', ownerId: id.owner, dueDate: day(10), firstControllerId: id.maker, secondControllerId: id.checker }).expect(201);
+        await http().put(`/findings/${f.body.id}/actions/${a.body.id}`).set(as('maker')).send({ ownerId: passive.id }).expect(400);
+        // Sorumlu sonradan pasifleşmişse, sorumlu değişmeden yapılan düzenleme engellenmez.
+        await prisma.action.update({ where: { id: a.body.id }, data: { ownerId: passive.id } });
+        await http().put(`/findings/${f.body.id}/actions/${a.body.id}`).set(as('maker')).send({ description: 'Açıklama güncellendi' }).expect(200);
+    });
+
+    it('U-4. plan ekranı bitmiş ve görevi olmayan dönemleri saymaz', async () => {
+        const now = new Date();
+        const c = await createTestControl(prisma, { ownerId: id.planner });
+        let w = await ws();
+        await http().post(`${base}/${YEAR}/draft/items?scope=ORG`).set(as('planner')).send({ expectedRevision: w.draftRevision, items: [{ controlId: c.id, inScope: true, frequency: 'MONTHLY', assigneeId: id.maker, secondControllerId: id.checker }] }).expect(201);
+        w = await ws();
+        const row = w.data.find((r: any) => r.controlId === c.id);
+        const remaining = 12 - now.getMonth() - (new Date(now.getFullYear(), now.getMonth() + 1, 0).getTime() < now.getTime() ? 1 : 0);
+        expect(row.plannedTestCount).toBe(remaining); // taslakta: yalnız bitmemiş aylar
+        const preview = (await http().post(`${base}/${YEAR}/preview?scope=ORG`).set(as('planner')).send({ expectedRevision: w.draftRevision }).expect(201)).body;
+        const add = preview.toAdd.find((x: any) => x.controlId === c.id);
+        expect(add.periodCount).toBe(row.plannedTestCount); // ekran = önizleme
     });
 });

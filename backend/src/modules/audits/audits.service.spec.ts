@@ -703,7 +703,7 @@ describe('AuditsService — kritik iş kuralları', () => {
                 action: { id: 'a-1', actionId: 'A-1', ownerId: 'owner-0' },
             }));
             prisma.directorate.findUnique.mockResolvedValue({ id: 'dir-1' });
-            prisma.user.findUnique.mockResolvedValue({ id: 'owner-1' });
+            prisma.user.findUnique.mockResolvedValue({ id: 'owner-1', isActive: true, deletedAt: null });
             prisma.findingFollowUp.update.mockResolvedValue({
                 id: 'fu-1', followUpId: 'T-1', actionId: 'a-1', result: 'YENI_AKSIYON_GEREKLI',
             });
@@ -738,7 +738,7 @@ describe('AuditsService — kritik iş kuralları', () => {
                 actionId: 'a-1', result: 'YENI_AKSIYON_GEREKLI', newActionDraft: draft,
             }));
             prisma.directorate.findUnique.mockResolvedValue({ id: 'dir-1' });
-            prisma.user.findUnique.mockResolvedValue({ id: 'owner-1' });
+            prisma.user.findUnique.mockResolvedValue({ id: 'owner-1', isActive: true, deletedAt: null });
             prisma.findingFollowUp.update.mockResolvedValue({
                 id: 'fu-1', followUpId: 'T-1', actionId: 'a-1', result: 'YENI_AKSIYON_GEREKLI',
             });
@@ -793,7 +793,7 @@ describe('AuditsService — kritik iş kuralları', () => {
                 readyFollowUp({ evaluatorId: null, result: null, status: 'DEVAM_EDIYOR' }),
             );
             prisma.directorate.findUnique.mockResolvedValue({ id: 'dir-1' });
-            prisma.user.findUnique.mockResolvedValue({ id: 'owner-1' });
+            prisma.user.findUnique.mockResolvedValue({ id: 'owner-1', isActive: true, deletedAt: null });
             prisma.findingFollowUp.update.mockResolvedValue({
                 id: 'fu-1', actionId: null, result: 'YENI_AKSIYON_GEREKLI', newActionDraft: draft,
             });

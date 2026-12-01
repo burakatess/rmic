@@ -10,7 +10,7 @@ export class LogoutDto {
 }
 
 export class IcKontrolOnayinaGonderDto {
-    @IsString() @IsNotEmpty() @MaxLength(10000) birimCevabi: string;
+    @IsString({ message: 'Birim cevabı metin olmalıdır.' }) @IsNotEmpty({ message: 'Birim cevabı boş olamaz.' }) @MaxLength(10000, { message: 'Birim cevabı en fazla 10.000 karakter olabilir.' }) birimCevabi: string;
     @IsOptional() @EmptyToUndefined() @IsDateString() targetResolutionDate?: string;
 }
 

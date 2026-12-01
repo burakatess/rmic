@@ -691,6 +691,22 @@ export class ControlsService {
      * görev başkasına geçecekse önce yeniden atanır. Atanmamış (plansız) testi başlatan kişi
      * startTest'te kontrolcü olarak atanır.
      */
+    /**
+     * Kanıt ekleme/düzenleme/silme test içeriğidir: yalnız yürütülmekte olan testte (onay bekleyen
+     * test dondurulur) ve yalnız atanmış kontrolcü tarafından.
+     */
+    private async assertEvidenceEditable(testId: string, userId: string) {
+        const test = await this.prisma.controlTest.findUnique({ where: { id: testId }, select: { status: true, assigneeId: true, secondControllerId: true } });
+        if (!test) throw new NotFoundException(`Test ${testId} not found`);
+        if (test.status === 'ONAYLANDI') {
+            throw new BadRequestException('Onaylanmış testin kanıtları değiştirilemez. Önce SYSTEM_ADMIN final onayı iptal etmeli.');
+        }
+        if (!['BEKLIYOR', 'DEVAM_EDIYOR', 'GERI_GONDERILDI'].includes(test.status)) {
+            throw new ConflictException('Onaya gönderilmiş testin kanıtları değiştirilemez; değişiklik yalnız geri gönderimle.');
+        }
+        this.assertExecutor(test, userId);
+    }
+
     private assertExecutor(test: { assigneeId: string | null; secondControllerId: string | null }, userId: string) {
         this.assertNotChecker(test, userId);
         if (test.assigneeId && test.assigneeId !== userId) {
@@ -786,11 +802,7 @@ export class ControlsService {
         meta: { uploadId: string; fileName: string; originalName: string; mimeType: string; sizeBytes: number; displayName?: string; description?: string },
         userId: string,
     ) {
-        const test = await this.prisma.controlTest.findUnique({ where: { id: testId }, select: { id: true, status: true } });
-        if (!test) throw new NotFoundException(`Test ${testId} not found`);
-        if (test.status === 'ONAYLANDI') {
-            throw new BadRequestException('Onaylanmış testin kanıtları değiştirilemez. Önce SYSTEM_ADMIN final onayı iptal etmeli.');
-        }
+        await this.assertEvidenceEditable(testId, userId);
 
         return this.prisma.$transaction(async tx => {
             const ticket = await tx.uploadTicket.findFirst({ where: { id: meta.uploadId, uploadedById: userId, claimedAt: null, expiresAt: { gt: new Date() } } });
@@ -815,9 +827,7 @@ export class ControlsService {
     }
 
     async updateControlTestAttachment(testId: string, attachmentId: string, dto: { displayName?: string; description?: string }, userId: string) {
-        const test = await this.prisma.controlTest.findUnique({ where: { id: testId }, select: { status: true } });
-        if (!test) throw new NotFoundException(`Test ${testId} not found`);
-        if (test.status === 'ONAYLANDI') throw new BadRequestException('Onaylanmış testin kanıtları değiştirilemez.');
+        await this.assertEvidenceEditable(testId, userId);
         const old = await this.prisma.controlTestAttachment.findFirst({ where: { id: attachmentId, controlTestId: testId } });
         if (!old) throw new NotFoundException('Ek bulunamadı');
         return this.prisma.$transaction(async (tx) => {
@@ -831,11 +841,7 @@ export class ControlsService {
     }
 
     async removeControlTestAttachment(testId: string, attachmentId: string, userId: string) {
-        const test = await this.prisma.controlTest.findUnique({ where: { id: testId }, select: { status: true } });
-        if (!test) throw new NotFoundException(`Test ${testId} not found`);
-        if (test.status === 'ONAYLANDI') {
-            throw new BadRequestException('Onaylanmış testin kanıtları değiştirilemez. Önce SYSTEM_ADMIN final onayı iptal etmeli.');
-        }
+        await this.assertEvidenceEditable(testId, userId);
 
         const att = await this.prisma.controlTestAttachment.findFirst({
             where: { id: attachmentId, controlTestId: testId },

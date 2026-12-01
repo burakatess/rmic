@@ -517,8 +517,10 @@ export default function ControlTestDetailPage() {
                     onUploaded={handleUploaded}
                     onUpdated={handleEvidenceUpdated}
                     onRemoved={handleRemoved}
-                    disabled={isDone}
-                    disabledReason="Onaylanmış testin kanıtları değiştirilemez. Önce SYSTEM_ADMIN final onayı iptal etmeli."
+                    disabled={isDone || !canEditContent}
+                    disabledReason={isDone
+                        ? 'Onaylanmış testin kanıtları değiştirilemez. Önce SYSTEM_ADMIN final onayı iptal etmeli.'
+                        : 'Kanıtı yalnız atanmış kontrolcü, test yürütülürken ekler veya değiştirir.'}
                 />
             </div>
             <div className="flex-1 min-h-[280px]">

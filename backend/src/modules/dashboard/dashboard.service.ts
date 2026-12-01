@@ -355,7 +355,7 @@ export class DashboardService {
                 ...(includeCarryover ? {} : { plannedDate: { gte: periodStart } }),
             },
             select: {
-                id: true, followUpId: true, status: true, plannedDate: true, assigneeId: true,
+                id: true, followUpId: true, status: true, plannedDate: true, assigneeId: true, secondControllerId: true, evaluatorId: true,
                 finding: { select: { summary: true, severity: true, assigneeId: true } },
                 action: { select: { ownerId: true } },
             },
@@ -372,7 +372,14 @@ export class DashboardService {
                 dueDate: r.plannedDate ? r.plannedDate.toISOString() : null,
                 severity: r.finding?.severity ?? null,
                 carriedOver: !!r.plannedDate && r.plannedDate < periodStart,
-                expectedAction: { label: 'Takibi değerlendir', href: '/follow-ups' },
+                // Beklenen iş bakan kişiye göre: değerlendiren (atanan) değerlendirir, 2. kontrolcü onaylar;
+                // aksiyon sahibi (birim) takibi değerlendiremez — iç kontrolün değerlendirmesini bekler.
+                expectedAction: {
+                    label: r.assigneeId === scope.userId || r.evaluatorId === scope.userId ? 'Takibi değerlendir'
+                        : r.secondControllerId === scope.userId ? 'Takip onayını ver'
+                            : 'İç kontrol değerlendirmesini bekle',
+                    href: `/follow-ups/${r.id}`,
+                },
                 sortScore: this.score({ overdue, revision: false, severity: r.finding?.severity ?? null, dueDate: due }),
                 assigneeId: r.assigneeId ?? r.finding?.assigneeId ?? r.action?.ownerId ?? null,
             };

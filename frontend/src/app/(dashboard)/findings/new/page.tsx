@@ -45,12 +45,6 @@ export default function NewFindingPage() {
         { value: 'COMPLIANCE', label: 'Uyum' },
     ];
 
-    const personOptions = [
-        { value: 'Ahmet Yılmaz', label: 'Ahmet Yılmaz' },
-        { value: 'Mehmet Demir', label: 'Mehmet Demir' },
-        { value: 'Ayşe Kaya', label: 'Ayşe Kaya' },
-        { value: 'Fatma Çelik', label: 'Fatma Çelik' },
-    ];
 
     const [formData, setFormData] = useState({
         description: '',
@@ -301,9 +295,11 @@ export default function NewFindingPage() {
                                     className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 bg-white"
                                 >
                                     <option value="">Seçiniz</option>
-                                    {personOptions.map(opt => (
-                                        <option key={opt.value} value={opt.value}>{opt.label}</option>
-                                    ))}
+                                    {/* Gerçek (aktif) kullanıcılar — önceden sabit örnek isimlerdi. Alan ad metni saklar. */}
+                                    {users.map(u => {
+                                        const name = `${u.firstName} ${u.lastName}`.trim();
+                                        return <option key={u.id} value={name}>{name}</option>;
+                                    })}
                                 </select>
                             </div>
                         </div>

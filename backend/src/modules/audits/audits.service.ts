@@ -67,6 +67,13 @@ export function findingWorkflowAuditAction(from: string, to: string): string {
     return 'UPDATE';
 }
 
+/** Aksiyon sorumlusu var olmalı ve aktif olmalı (pasif/silinmiş kullanıcıya iş atanmaz). */
+async function assertActiveOwner(db: { user: { findUnique: (a: any) => Promise<any> } }, ownerId: string, label = 'aksiyon sorumlusu') {
+    const u = await db.user.findUnique({ where: { id: ownerId }, select: { id: true, isActive: true, deletedAt: true } });
+    if (!u || u.deletedAt) throw new BadRequestException(`Geçersiz kullanıcı: ${label} bulunamadı`);
+    if (!u.isActive) throw new BadRequestException(`Seçilen ${label} pasif bir kullanıcı; aktif bir kullanıcı seçin.`);
+}
+
 @Injectable()
 export class AuditsService {
     constructor(private prisma: PrismaService) { }
@@ -408,8 +415,7 @@ export class AuditsService {
         if (actions && Array.isArray(actions)) {
             for (const act of actions) {
                 if (act.ownerId) {
-                    const ownerExists = await this.prisma.user.findUnique({ where: { id: act.ownerId }, select: { id: true } });
-                    if (!ownerExists) throw new BadRequestException('Geçersiz kullanıcı: aksiyon sorumlusu bulunamadı');
+                    await assertActiveOwner(this.prisma, act.ownerId);
                 }
             }
         }
@@ -1472,8 +1478,7 @@ export class AuditsService {
             if (!directorateExists) throw new BadRequestException('Geçersiz birim: seçilen sorumlu birim bulunamadı');
             const ownerId = (typeof src?.ownerId === 'string' && src.ownerId) || followUp.action?.ownerId || '';
             if (!ownerId) throw new BadRequestException('Yeni aksiyon için sorumlu kişi belirlenemedi; bir sorumlu seçin.');
-            const ownerExists = await this.prisma.user.findUnique({ where: { id: ownerId }, select: { id: true } });
-            if (!ownerExists) throw new BadRequestException('Geçersiz kullanıcı: yeni aksiyon sorumlusu bulunamadı');
+            await assertActiveOwner(this.prisma, ownerId, 'yeni aksiyon sorumlusu');
             effectiveNewAction = {
                 description, directorateId, ownerId, dueDate: dueDateRaw,
                 notes: typeof src?.notes === 'string' && src.notes.trim() ? src.notes.trim() : undefined,
@@ -2051,8 +2056,7 @@ export class AuditsService {
             );
 
             if (data.ownerId) {
-                const ownerExists = await tx.user.findUnique({ where: { id: data.ownerId }, select: { id: true } });
-                if (!ownerExists) throw new BadRequestException('Geçersiz kullanıcı: aksiyon sorumlusu bulunamadı');
+                await assertActiveOwner(tx, data.ownerId);
             }
             let directorateName: string | null = null;
             if (data.directorateId) {
@@ -2113,8 +2117,8 @@ export class AuditsService {
             if (!data.firstControllerId || !data.secondControllerId) throw new BadRequestException('Manuel aksiyon planında 1. ve 2. kontrolcü seçilmelidir.');
             const controllers = await this.resolveControllerPair({ first: data.firstControllerId, second: data.secondControllerId }, { first: null, second: null }, tx, true);
             if (!controllers.first || !controllers.second) throw new BadRequestException('Manuel aksiyon planında 1. ve 2. kontrolcü seçilmelidir.');
-            const owner = await tx.user.findUnique({ where: { id: data.ownerId }, select: { id: true } });
-            if (!owner) throw new BadRequestException('Geçersiz kullanıcı: aksiyon sorumlusu bulunamadı');
+            if (!data.ownerId) throw new BadRequestException('Geçersiz kullanıcı: aksiyon sorumlusu bulunamadı');
+            await assertActiveOwner(tx, data.ownerId);
             let directorateName: string | null = null;
             if (data.directorateId) {
                 const dir = await tx.directorate.findUnique({ where: { id: data.directorateId }, select: { id: true, name: true } });
@@ -2273,9 +2277,8 @@ export class AuditsService {
                 );
             }
         }
-        if (data.ownerId) {
-            const ownerExists = await this.prisma.user.findUnique({ where: { id: data.ownerId }, select: { id: true } });
-            if (!ownerExists) throw new BadRequestException('Geçersiz kullanıcı: aksiyon sorumlusu bulunamadı');
+        if (data.ownerId && data.ownerId !== action.ownerId) {
+            await assertActiveOwner(this.prisma, data.ownerId);
         }
 
         return this.prisma.$transaction(async (tx) => {
