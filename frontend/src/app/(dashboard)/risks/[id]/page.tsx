@@ -23,6 +23,8 @@ interface Risk {
     residualProbability: number;
     residualImpact: number;
     residualScore: number;
+    /** false: rezidüel risk hiç değerlendirilmedi — gösterimde doğal risk esas alınır (raporlarla aynı kural). */
+    residualAssessed: boolean;
     riskAppetite: number;
     riskLevel: string;
     appetiteStatus: string;
@@ -155,11 +157,14 @@ export default function RiskDetailPage() {
                         inherentProbability: Number(data.inherentProbability || 0),
                         inherentImpact: Number(data.inherentImpact || 0),
                         inherentScore: Number(data.inherentRiskScore || 0),
-                        residualProbability: Number(data.residualProbability || 0),
-                        residualImpact: Number(data.residualImpact || 0),
-                        residualScore: Number(data.residualRiskScore || 0),
+                        // Rezidüel risk değerlendirilmemişse (null) 0 DEĞİL doğal risk esas alınır: kontrolü olmayan /
+                        // değerlendirilmemiş risk azaltılmış sayılmaz. Raporlar ve tedavi ekranı da `residual ?? inherent` kullanır.
+                        residualAssessed: data.residualRiskScore != null,
+                        residualProbability: Number(data.residualProbability ?? data.inherentProbability ?? 0),
+                        residualImpact: Number(data.residualImpact ?? data.inherentImpact ?? 0),
+                        residualScore: Number(data.residualRiskScore ?? data.inherentRiskScore ?? 0),
                         riskAppetite: Number(data.riskAppetite || 10),
-                        riskLevel: String(data.residualRiskScore >= 20 ? 'CRITICAL' : data.residualRiskScore >= 15 ? 'HIGH' : data.residualRiskScore >= 8 ? 'MEDIUM' : 'LOW'),
+                        riskLevel: (() => { const sc = Number(data.residualRiskScore ?? data.inherentRiskScore ?? 0); return sc >= 20 ? 'CRITICAL' : sc >= 15 ? 'HIGH' : sc >= 8 ? 'MEDIUM' : 'LOW'; })(),
                         appetiteStatus: data.isAboveAppetite ? 'EXCEEDED' : 'WITHIN',
                         status: String(data.status || 'IDENTIFIED'),
                         treatmentDecision: String(data.treatmentDecision || ''),
@@ -417,6 +422,11 @@ export default function RiskDetailPage() {
                             <p>Etki: {risk.residualImpact}</p>
                         </div>
                     </div>
+                    {!risk.residualAssessed && (
+                        <p className="mt-2 text-[11px] text-amber-700" data-testid="residual-not-assessed">
+                            {controls.length === 0 ? 'Kontrol yok — ' : ''}Rezidüel risk değerlendirilmedi; doğal risk esas alındı.
+                        </p>
+                    )}
                 </div>
                 <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
                     <p className="text-xs font-medium text-slate-500 mb-2">Risk İştahı</p>

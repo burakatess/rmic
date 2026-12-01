@@ -12,7 +12,8 @@ export class AdminService {
 
     // User Management
     async findAllUsers(params?: { search?: string; roleId?: string; isActive?: boolean }) {
-        const where: Record<string, unknown> = {};
+        // Silinmiş kullanıcılar listelenmez (kayıt yalnız geçmiş için tutulur).
+        const where: Record<string, unknown> = { deletedAt: null };
 
         if (params?.search) {
             where.OR = [
@@ -40,6 +41,7 @@ export class AdminService {
         ] } : {};
         // approver=true: ikinci kontrolcü olabilecekler (onay yetkili roller, aktif) — rol bilgisi dönmez.
         if (params.approver) Object.assign(where, { isActive: true, role: roleNameIn(['SYSTEM_ADMIN', 'RISK_CONTROL_MANAGER']) });
+        where.deletedAt = null; // silinmiş kullanıcı hiçbir seçim listesinde çıkmaz
         const [data, total] = await Promise.all([
             this.prisma.user.findMany({
                 where, skip: (params.page - 1) * params.limit, take: params.limit,

@@ -55,7 +55,17 @@ describe('Kullanıcı devret ve pasifleştir (e2e)', () => {
 
     it('görev ayrılığı: devralan aynı kayıtta karşı kontrolcüyse devir reddedilir, hiçbir şey değişmez', async () => {
         const pv = await http().post(`/admin/users/${ids.leaver}/offboard-preview`).set(asAdmin()).send({ targetUserId: ids.mgr }).expect(201);
-        expect(pv.body.categories.find((c: any) => c.key === 'CONTROL_TEST_SECOND_CONTROLLER').conflicts).toBe(1);
+        const cat = pv.body.categories.find((c: any) => c.key === 'CONTROL_TEST_SECOND_CONTROLLER');
+        expect(cat.conflicts).toBe(1);
+        // Çakışan kayıt tek tek listelenir (kod + kayıt bazlı seçim anahtarı).
+        expect(cat.conflictRecords).toEqual([expect.objectContaining({ id: ids.conflictTest, key: `CONTROL_TEST_SECOND_CONTROLLER:${ids.conflictTest}`, conflict: true, overrideUserId: null })]);
+        expect(cat.conflictRecords[0].label).toMatch(/^2026\.KBT-E2E/);
+        // Kayıt bazlı başka kişi seçilince çakışma çözülür.
+        const pv2 = await http().post(`/admin/users/${ids.leaver}/offboard-preview`).set(asAdmin())
+            .send({ targetUserId: ids.mgr, recordOverrides: { [`CONTROL_TEST_SECOND_CONTROLLER:${ids.conflictTest}`]: ids.other } }).expect(201);
+        const cat2 = pv2.body.categories.find((c: any) => c.key === 'CONTROL_TEST_SECOND_CONTROLLER');
+        expect(cat2).toMatchObject({ conflicts: 0 });
+        expect(cat2.conflictRecords[0]).toMatchObject({ conflict: false, overrideUserId: ids.other });
         await http().post(`/admin/users/${ids.leaver}/offboard`).set(asAdmin()).send({ targetUserId: ids.mgr }).expect(409);
         expect((await prisma.action.findUniqueOrThrow({ where: { id: ids.openAction } })).ownerId).toBe(ids.leaver);
         expect((await prisma.user.findUniqueOrThrow({ where: { id: ids.leaver } })).isActive).toBe(true);
@@ -64,13 +74,15 @@ describe('Kullanıcı devret ve pasifleştir (e2e)', () => {
     it('geçersiz/pasif devralan ve bilinmeyen kategori reddedilir; kendini devredemez', async () => {
         await http().post(`/admin/users/${ids.leaver}/offboard`).set(asAdmin()).send({ targetUserId: 'yok' }).expect(400);
         await http().post(`/admin/users/${ids.leaver}/offboard`).set(asAdmin()).send({ targetUserId: ids.mgr, overrides: { UYDURMA: ids.other } }).expect(400);
+        await http().post(`/admin/users/${ids.leaver}/offboard`).set(asAdmin()).send({ targetUserId: ids.mgr, recordOverrides: { 'UYDURMA:x': ids.other } }).expect(400);
+        await http().post(`/admin/users/${ids.leaver}/offboard`).set(asAdmin()).send({ targetUserId: ids.mgr, mode: 'YOK_ET' }).expect(400);
         await http().post(`/admin/users/${ids.leaver}/offboard`).set(asAdmin()).send({ targetUserId: ids.leaver }).expect(400);
         await http().post(`/admin/users/${ids.admin}/offboard`).set(asAdmin()).send({ targetUserId: ids.mgr }).expect(400);
     });
 
     it('devret + pasifleştir: açık işler devralana geçer, kapalı işler ve geçmiş olduğu gibi kalır, denetim izi yazılır', async () => {
         const res = await http().post(`/admin/users/${ids.leaver}/offboard`).set(asAdmin())
-            .send({ targetUserId: ids.mgr, overrides: { CONTROL_TEST_SECOND_CONTROLLER: ids.other }, reason: 'İşten ayrıldı' }).expect(201);
+            .send({ targetUserId: ids.mgr, recordOverrides: { [`CONTROL_TEST_SECOND_CONTROLLER:${ids.conflictTest}`]: ids.other }, reason: 'İşten ayrıldı' }).expect(201);
         expect(res.body.deactivated).toBe(true);
         expect((await prisma.action.findUniqueOrThrow({ where: { id: ids.openAction } })).ownerId).toBe(ids.mgr);
         expect((await prisma.action.findUniqueOrThrow({ where: { id: ids.closedAction } })).ownerId).toBe(ids.leaver);
@@ -83,13 +95,38 @@ describe('Kullanıcı devret ve pasifleştir (e2e)', () => {
         expect(await prisma.refreshToken.count({ where: { userId: ids.leaver } })).toBe(0);
         expect(await prisma.auditLog.count({ where: { action: 'USER_OFFBOARD', entityId: ids.leaver } })).toBe(1);
         expect(await prisma.auditLog.count({ where: { action: 'OWNERSHIP_REASSIGN', entityId: ids.openAction } })).toBe(1);
-        // Geçmişi olduğu için kalıcı silinemez.
-        await http().delete(`/admin/users/${ids.leaver}`).set(asAdmin()).expect(409);
     });
 
-    it('kalıcı silme yalnız geçmişsiz kullanıcıya; açık işi olan kullanıcı silinemez', async () => {
-        await http().delete(`/admin/users/${ids.other}`).set(asAdmin()).expect(409); // devraldığı açık test var
-        await http().delete(`/admin/users/${ids.fresh}`).set(asAdmin()).expect(200);
+    it('silme: geçmişi olan kullanıcı "silindi" işaretlenir — listeden çıkar, e-postası boşalır, adı geçmişte kalır', async () => {
+        await http().delete(`/admin/users/${ids.leaver}`).set(asAdmin()).expect(200);
+        const u = await prisma.user.findUniqueOrThrow({ where: { id: ids.leaver } });
+        expect(u.deletedAt).not.toBeNull();
+        expect(u.email).toBe(`silinmis+${ids.leaver}@silinmis.invalid`);
+        expect(u.firstName).toBe('E2E'); // ad geçmiş kayıtlar için korunur
+        const list = await http().get('/admin/users').set(asAdmin()).expect(200);
+        expect(list.body.map((x: any) => x.id)).not.toContain(ids.leaver);
+        const del = await prisma.auditLog.findFirstOrThrow({ where: { action: 'USER_DELETE', entityId: ids.leaver } });
+        expect(del.oldValue).toMatchObject({ email: 'off-leaver@e2e.local' });
+        expect(del.newValue).toMatchObject({ hard: false });
+        // Eski e-posta giriş yapamaz; yeni kullanıcıya açılır.
+        await http().post('/auth/login').send({ email: 'off-leaver@e2e.local', password: E2E_TEST_PASSWORD }).expect(401);
+        await http().post(`/admin/users/${ids.leaver}/offboard-preview`).set(asAdmin()).send({}).expect(404);
+    });
+
+    it('Devret ve Sil: tek işlemde açık işler devredilir ve kullanıcı silinir', async () => {
+        // mgr bu testlerde 1. kontrolcü → görev ayrılığı; 2. kontrolcülük admin'e devredilir.
+        await http().post(`/admin/users/${ids.other}/offboard`).set(asAdmin()).send({ targetUserId: ids.mgr, mode: 'DELETE' }).expect(409);
+        const res = await http().post(`/admin/users/${ids.other}/offboard`).set(asAdmin()).send({ targetUserId: ids.admin, mode: 'DELETE' }).expect(201);
+        expect(res.body).toMatchObject({ deactivated: true, deleted: true, hardDeleted: false });
+        expect((await prisma.controlTest.findUniqueOrThrow({ where: { id: ids.openTest } })).secondControllerId).toBe(ids.admin);
+        expect((await prisma.controlTest.findUniqueOrThrow({ where: { id: ids.conflictTest } })).secondControllerId).toBe(ids.admin);
+        expect((await prisma.user.findUniqueOrThrow({ where: { id: ids.other } })).deletedAt).not.toBeNull();
+    });
+
+    it('geçmişsiz kullanıcı tamamen silinir; açık işi olan kullanıcı silinmez', async () => {
+        await http().delete(`/admin/users/${ids.mgr}`).set(asAdmin()).expect(409); // devraldığı açık işler var
+        const r = await http().delete(`/admin/users/${ids.fresh}`).set(asAdmin()).expect(200);
+        expect(r.body).toMatchObject({ deleted: true, hardDeleted: true });
         expect(await prisma.user.findUnique({ where: { id: ids.fresh } })).toBeNull();
         expect(await prisma.auditLog.count({ where: { action: 'USER_DELETE', entityId: ids.fresh } })).toBe(1);
     });

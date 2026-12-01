@@ -98,17 +98,19 @@ export class AdminController {
     // ── Kullanıcı ayrılışı: açık işleri devret + pasifleştir (kalıcı silme yalnız geçmişsiz kullanıcıya) ──
     @Post('users/:id/offboard-preview')
     async offboardPreview(@Param('id') id: string, @Body() body: OffboardUserDto) {
-        return this.offboarding.plan(id, body.targetUserId, body.overrides);
+        return this.offboarding.plan(id, body);
     }
 
+    /** Açık işleri devret + pasifleştir (mode=DEACTIVATE) veya sil (mode=DELETE). */
     @Post('users/:id/offboard')
     async offboardUser(@Param('id') id: string, @Body() body: OffboardUserDto, @CurrentUser('id') actorId: string) {
         return this.offboarding.offboard(id, actorId, body);
     }
 
+    /** Açık işi olmayan kullanıcıyı sil: geçmişi yoksa tamamen, varsa "silindi" işaretiyle. */
     @Delete('users/:id')
     async deleteUser(@Param('id') id: string, @CurrentUser('id') actorId: string) {
-        return this.offboarding.hardDelete(id, actorId);
+        return this.offboarding.deleteUser(id, actorId);
     }
 
     @Post('users/:id/reset-password')
