@@ -58,10 +58,9 @@ services:
         # NEXT_PUBLIC_* derleme anında gömülür; tarayıcı "backend" host'unu
         # çözemez, bu yüzden host üzerinden erişilebilen adresi veriyoruz.
         NEXT_PUBLIC_API_URL: http://localhost:3001/api
-        # Demo hesap kutusu KAPALI (2026-12-01): bu kurulum gerçek kullanıcılarla canlı
-        # kullanılıyor; giriş ekranı hesap adlarını ve ortak şifreyi göstermemeli.
-        # "false" localhost dahil her yerde kesin kapatmadır (lib/demo-login.ts).
-        NEXT_PUBLIC_SHOW_DEMO_LOGIN: "false"
+        # Hızlı demo giriş kutusu AÇIK (kullanıcı kararı 2026-12-02; 2026-12-01'de kapatılmıştı).
+        # Kutu demo hesap adlarını ve ortak şifreyi gösterir; gerçek dış kullanıma açılırken "false" yapın.
+        NEXT_PUBLIC_SHOW_DEMO_LOGIN: "true"
     restart: unless-stopped
     ports:
       - "3000:3000"
