@@ -4,14 +4,15 @@ import { useEffect, useState } from 'react';
 import api from '@/lib/api';
 import { Button, Modal } from '@/components/ui';
 
-type Status = 'OPEN' | 'PENDING_APPROVAL' | 'CHANGES_REQUESTED' | 'APPROVED' | 'APPLIED';
+type Status = 'OPEN' | 'IN_REVIEW' | 'PENDING_APPROVAL' | 'CHANGES_REQUESTED' | 'APPROVED' | 'APPLIED';
 
 export interface PlanHistoryEvent {
     id: string; action: string; at: string; revision: number | null; note: string | null; by: { id: string; name: string } | null;
 }
 
-const STEPS: Array<{ key: 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'APPLIED'; label: string }> = [
+const STEPS: Array<{ key: 'DRAFT' | 'IN_REVIEW' | 'PENDING_APPROVAL' | 'APPROVED' | 'APPLIED'; label: string }> = [
     { key: 'DRAFT', label: 'Taslak' },
+    { key: 'IN_REVIEW', label: 'İncelemede' },
     { key: 'PENDING_APPROVAL', label: 'Onay Bekliyor' },
     { key: 'APPROVED', label: 'Onaylandı' },
     { key: 'APPLIED', label: 'Uygulandı' },
@@ -21,13 +22,16 @@ const STEPS: Array<{ key: 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'APPLIED';
 export function stepIndexOf(status: Status): number {
     switch (status) {
         case 'OPEN': case 'CHANGES_REQUESTED': return 0;
-        case 'PENDING_APPROVAL': return 1;
-        case 'APPROVED': return 2;
-        case 'APPLIED': return 3;
+        case 'IN_REVIEW': return 1;
+        case 'PENDING_APPROVAL': return 2;
+        case 'APPROVED': return 3;
+        case 'APPLIED': return 4;
     }
 }
 
 export const PLAN_ACTION_LABELS: Record<string, string> = {
+    ANNUAL_PLAN_REVIEW: 'İncelemeye gönderildi',
+    ANNUAL_PLAN_IMPORT: 'Excel ile taslak güncellendi',
     ANNUAL_PLAN_SUBMIT: 'Onaya gönderildi',
     ANNUAL_PLAN_APPROVE: 'Onaylandı',
     ANNUAL_PLAN_REQUEST_CHANGES: 'Değişiklik istendi',
@@ -37,7 +41,7 @@ export const PLAN_ACTION_LABELS: Record<string, string> = {
 export function AnnualPlanStepper({ status }: { status: Status }) {
     const current = stepIndexOf(status);
     return (
-        <ol className="flex items-center gap-2 text-xs" aria-label="Plan onay adımları" data-testid="plan-stepper" data-status={status}>
+        <ol className="flex flex-wrap items-center gap-2 text-xs" aria-label="Plan onay adımları" data-testid="plan-stepper" data-status={status}>
             {STEPS.map((s, i) => {
                 const done = i < current || (status === 'APPLIED' && i === current);
                 const active = i === current && status !== 'APPLIED';
@@ -145,5 +149,28 @@ export function PlanDecisionHistory({ year, refreshKey }: { year: number; refres
                 </ul>
             )}
         </div>
+    );
+}
+
+/** Onaylanmış plan revizyonları (değişmez snapshot'lar). Önceki revizyonlar silinmez. */
+export function PlanRevisionList({ year, refreshKey }: { year: number; refreshKey: string | number }) {
+    const [revs, setRevs] = useState<any[] | null>(null);
+    useEffect(() => { api.request<any[]>(`/controls/annual-plan/${year}/revisions`).then(setRevs).catch(() => setRevs([])); }, [year, refreshKey]);
+    if (!revs || revs.length === 0) return null;
+    const label: Record<string, string> = { APPROVED: 'Onaylandı (uygulanmadı)', APPLIED: 'Uygulanan', SUPERSEDED: 'Önceki revizyon' };
+    return (
+        <section className="mb-5 rounded-xl border border-slate-200 bg-white px-4 py-3" aria-label="Plan revizyonları" data-testid="plan-revisions">
+            <h3 className="mb-2 text-sm font-semibold text-slate-700">Onaylı plan revizyonları</h3>
+            <ul className="space-y-1 text-xs text-slate-600">
+                {revs.map((r) => (
+                    <li key={r.id} className="flex flex-wrap gap-x-3">
+                        <b>Revizyon {r.revisionNo}</b><span>{label[r.status] ?? r.status}</span><span>{new Date(r.approvedAt).toLocaleString('tr-TR')} · {r.approvedBy ?? '—'}</span>
+                        <span>{r.totals?.active ?? '—'} kontrol · {r.totals?.exec ?? '—'} tekrar · {r.totals?.workload != null ? Math.round(r.totals.workload) : '—'} s</span>
+                        {r.note && <span className="italic">“{r.note}”</span>}
+                    </li>
+                ))}
+            </ul>
+            <p className="mt-1 text-[11px] text-slate-400">Donmuş değerleri planlama ekranlarında “Son onaylı revizyon” veri kaynağıyla görüntüleyebilirsiniz.</p>
+        </section>
     );
 }

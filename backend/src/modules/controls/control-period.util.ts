@@ -37,8 +37,17 @@ export const TURKISH_MONTH_INDEX: Record<string, number> = {
 const MONTH_LABEL_TR = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
 
 const FREQ_GROUP_LABEL_TR: Partial<Record<ControlFrequency, string>> = {
-    QUARTERLY: '3 Aylık', SEMI_ANNUAL: '6 Aylık', ANNUAL: 'Yıllık',
+    BIMONTHLY: '2 Aylık', QUARTERLY: '3 Aylık', FOUR_MONTHLY: '4 Aylık', SEMI_ANNUAL: '6 Aylık', ANNUAL: 'Yıllık',
 };
+
+/** Referans ay (her periyot penceresinde tek uygulama ayı) kullanan sıklıklar ve pencere uzunlukları — tek kaynak. */
+export const REFERENCE_MONTH_INTERVAL: Partial<Record<ControlFrequency, number>> = {
+    BIMONTHLY: 2, QUARTERLY: 3, FOUR_MONTHLY: 4, SEMI_ANNUAL: 6, ANNUAL: 12,
+};
+export const REFERENCE_MONTH_FREQUENCIES = Object.keys(REFERENCE_MONTH_INTERVAL) as ControlFrequency[];
+export function usesReferenceMonth(frequency: ControlFrequency | string | null | undefined): boolean {
+    return !!frequency && (frequency as ControlFrequency) in REFERENCE_MONTH_INTERVAL;
+}
 
 function endOfDay(d: Date): Date {
     const e = new Date(d);
@@ -56,6 +65,9 @@ export const FIXED_CALENDAR_MONTHS: Partial<Record<ControlFrequency, number[]>> 
     QUARTERLY: [3, 6, 9, 12],
     SEMI_ANNUAL: [6, 12],
     ANNUAL: [12],
+    // 2026-12: yeni sıklıklar dönem sonu ayları (eski kayıt yok; yalnız referans ay verilmediğinde)
+    BIMONTHLY: [2, 4, 6, 8, 10, 12],
+    FOUR_MONTHLY: [4, 8, 12],
 };
 
 /**
@@ -69,7 +81,7 @@ export const FIXED_CALENDAR_MONTHS: Partial<Record<ControlFrequency, number[]>> 
  */
 export function scopeMonthsFor(frequency: ControlFrequency | string, referenceMonth: number | null | undefined, selectedMonths: string[] | null | undefined): string[] {
     const f = frequency as ControlFrequency;
-    if (f === 'QUARTERLY' || f === 'SEMI_ANNUAL' || f === 'ANNUAL') {
+    if (usesReferenceMonth(f)) {
         return monthNumbersToLabels(referenceMonth != null ? computeMonthGroup(f, referenceMonth) : FIXED_CALENDAR_MONTHS[f]!);
     }
     return selectedMonths ?? [];
@@ -87,9 +99,13 @@ export function computeMonthGroup(frequency: ControlFrequency, referenceMonth: n
     switch (frequency) {
         case 'MONTHLY':
             return [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+        case 'BIMONTHLY':
         case 'QUARTERLY':
+        case 'FOUR_MONTHLY': {
+            const n = REFERENCE_MONTH_INTERVAL[frequency]!;
             return [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
-                .filter(m => (((m - referenceMonth) % 3) + 3) % 3 === 0);
+                .filter(m => (((m - referenceMonth) % n) + n) % n === 0);
+        }
         case 'SEMI_ANNUAL': {
             const other = referenceMonth <= 6 ? referenceMonth + 6 : referenceMonth - 6;
             return [referenceMonth, other].sort((a, b) => a - b);
@@ -117,8 +133,10 @@ export function computeScopePeriods(
     // değişikliğini de otomatik doğru eşler, yeni bir remap mekanizması gerekmez).
     // referenceMonth verilmemişse (eski/legacy scope kayıtları) aşağıdaki sabit-
     // takvim dalları AYNEN çalışmaya devam eder — geriye dönük uyumluluk korunur.
-    if (opts.referenceMonth != null && (frequency === 'ANNUAL' || frequency === 'SEMI_ANNUAL' || frequency === 'QUARTERLY')) {
-        const months = computeMonthGroup(frequency, opts.referenceMonth);
+    // 2 aylık / 4 aylık (2026-12) eski kayıt taşımaz: referans ay yoksa dönem sonu ayları, her zaman M-anahtarları.
+    const isNewInterval = frequency === 'BIMONTHLY' || frequency === 'FOUR_MONTHLY';
+    if ((opts.referenceMonth != null && usesReferenceMonth(frequency)) || isNewInterval) {
+        const months = opts.referenceMonth != null ? computeMonthGroup(frequency, opts.referenceMonth) : FIXED_CALENDAR_MONTHS[frequency]!;
         const groupLabel = FREQ_GROUP_LABEL_TR[frequency];
         return months.map(m => ({
             periodKey: `M${m.toString().padStart(2, '0')}`,
@@ -203,4 +221,26 @@ export function computeScopePeriods(
             }];
         }
     }
+}
+
+/**
+ * Geçerlilik aralığı dışında kalan dönemleri eler (yıl ortası eklenen / pasife alınan kontrol, 2026-12).
+ * Dönem, hedef tarihi aralıktaysa planlanır. Sınır verilmezse liste aynen döner.
+ */
+export function filterPeriodsByValidity(periods: ScopePeriod[], from?: Date | null, to?: Date | null): ScopePeriod[] {
+    if (!from && !to) return periods;
+    const f = from ? new Date(from.getFullYear(), from.getMonth(), from.getDate()) : null;
+    const t = to ? endOfDay(to) : null;
+    return periods.filter(p => (!f || p.targetDate >= f) && (!t || p.targetDate <= t));
+}
+
+/**
+ * Hedef tarihi geriye doğru ilk iş gününe çeker: hafta sonu ve TAM GÜN resmî tatiller atlanır (2026-12).
+ * `holidays` YYYY-MM-DD kümesidir; boşsa yalnız hafta sonu kuralı uygulanır (getLastBusinessDay ile aynı sonuç).
+ */
+export function shiftToWorkDay(date: Date, holidays: Set<string>, weekend: Set<number> = new Set([6, 0])): Date {
+    const d = new Date(date);
+    const key = (x: Date) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+    for (let i = 0; i < 31 && (weekend.has(d.getDay()) || holidays.has(key(d))); i++) d.setDate(d.getDate() - 1);
+    return d;
 }

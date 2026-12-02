@@ -14,13 +14,13 @@ datasource db {
 // ==========================================
 
 model User {
-  id           String   @id @default(cuid())
-  email        String   @unique
-  passwordHash String
-  firstName    String
-  lastName     String
-  department   String?
-  isActive     Boolean  @default(true)
+  id               String          @id @default(cuid())
+  email            String          @unique
+  passwordHash     String
+  firstName        String
+  lastName         String
+  department       String?
+  isActive         Boolean         @default(true)
   // Kimlik kaynağı: LOCAL (bcrypt şifre) veya LDAP (şifre dizinde doğrulanır; passwordHash kullanılmaz).
   // LDAP kullanıcıları yönetici tarafından dizinden seçilerek eklenir (ilk girişte otomatik oluşturma yok).
   authSource       AuthSource      @default(LOCAL)
@@ -31,8 +31,8 @@ model User {
   // Silinmiş kullanıcı (işlem geçmişi olduğu için kayıt korunur): listelerden/seçimlerden çıkar, giriş yapamaz,
   // e-postası silinmis+<id>@silinmis.invalid olur; adı geçmiş kayıtlarda kalır (SPK izlenebilirliği).
   deletedAt        DateTime?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
 
   // Relations
   role                       Role               @relation(fields: [roleId], references: [id])
@@ -62,6 +62,7 @@ model User {
   performedSimTransfers   RiskSimulationTransfer[]        @relation("RiskSimTransferPerformedBy")
 
   directorateMemberships        DirectorateMembership[] @relation("DirectorateMembershipUser")
+  planningTeamMemberships       PlanningTeamMember[]    @relation("PlanningTeamMemberUser") // BTİK kapasite profili (2026-12)
   createdDirectorateMemberships DirectorateMembership[] @relation("DirectorateMembershipCreatedBy")
 
   updatedAnnualPlanDrafts    AnnualPlanDraft[] @relation("AnnualPlanDraftUpdatedBy")
@@ -142,6 +143,7 @@ model Directorate {
   riskProposals RiskProposal[]          @relation("RiskProposalDirectorate")
   risks         Risk[]                  @relation("RiskDirectorate")
   memberships   DirectorateMembership[]
+  orgUnits      OrgUnit[]               @relation("OrgUnitDirectorate")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -496,6 +498,32 @@ model Control {
   yearScopes           ControlYearScope[] // Yıllık kapsam kayıtları (ayrı yaşam döngüsü)
   annualPlanDraftItems AnnualPlanDraftItem[]
 
+  // ---- BTİK planlama nitelikleri (2026-12). Hepsi opsiyonel: mevcut kayıtlar için değer
+  // UYDURULMAZ, boş alanlar "planlama verisi eksik" olarak raporlanır. Kod alanları yıl bazlı
+  // PlanningParameter setindeki (group, code) değerlerine karşılık gelir (FK değil; servis doğrular).
+  areaCode             String? // ALAN — kontrol alanı
+  subAreaCode          String? // ALTALAN — kontrol alt alanı (üst: ALAN)
+  kindCode             String? // TUR — teknik / operasyonel / yönetsel / mevzuat / süreç odaklı
+  methodCode           String? // YONTEM — kontrol yöntemi
+  priorityCode         String? // ONCELIK — planlama önceliği
+  technicalDepth       Int? // DERINLIK seviyesi (1-5) — varsayılan süreler bundan hesaplanır
+  prepHours            Float? // Hazırlık süresi (saat / uygulama) — boşsa derinlik × sıklık çarpanı
+  execHours            Float? // Uygulama süresi
+  evalHours            Float? // Değerlendirme süresi
+  secondReviewHours    Float? // İkinci kontrolcü inceleme süresi
+  secondReviewRequired Boolean? // null = sıklık parametresindeki varsayılan
+  automationPotential  String? // POTANSIYEL — tahmini, gerçekleşmiş otomasyon değildir
+  automationType       String? // OTOTUR — kazanım oranını belirler
+  automationDetail     Json? // { veriKaynagi, arac, erisim, veriErisim, zorluk, bagimlilik, kazanimOrani, gelistirme, senaryoC }
+  orgUnit              OrgUnit?                  @relation("ControlOrgUnit", fields: [orgUnitId], references: [id], onDelete: SetNull)
+  orgUnitId            String? // Birim (direktörlük altı)
+  optimizationGroup    ControlOptimizationGroup? @relation(fields: [optimizationGroupId], references: [id], onDelete: SetNull)
+  optimizationGroupId  String?
+  validFrom            DateTime? // Kontrolün geçerlilik başlangıcı (yıl ortası eklenen kontrol)
+  validTo              DateTime? // Geçerlilik bitişi (pasife alma / emeklilik tarihi)
+  planningNote         String?                   @db.Text
+  versions             ControlVersion[]
+
   // Kontrol tanımı sürümü — description/testSteps/mehaz/name değişince
   // controls.service.ts::update() içinde artırılır. Dönem Kontrolü'nün
   // (ControlYearScope) kendi controlVersion'ı ile karşılaştırılarak "kaynak
@@ -524,6 +552,60 @@ model Control {
   @@index([effectivenessStatus])
   @@index([status])
   @@index([directorateId])
+  @@index([orgUnitId])
+}
+
+// Kontrolün değişmez sürüm geçmişi (2026-12). Control güncellemesi aynı transaction'da yeni
+// satır yazar; snapshot o sürümdeki tanım + sınıflandırma + planlama varsayılanlarının
+// tamamıdır. Dönem Kontrolü (ControlYearScope.controlVersion) hangi sürümle planlandığını tutar.
+model ControlVersion {
+  id          String   @id @default(cuid())
+  control     Control  @relation(fields: [controlId], references: [id], onDelete: Cascade)
+  controlId   String
+  version     Int
+  snapshot    Json
+  changeNote  String?  @db.Text
+  changedKeys String[]
+  validFrom   DateTime @default(now())
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  @@unique([controlId, version])
+}
+
+// Birim — direktörlük altı organizasyon seviyesi (2026-12, BTİK planlama). Kişisel veri içermez.
+model OrgUnit {
+  id            String      @id @default(cuid())
+  name          String
+  code          String?     @unique
+  directorate   Directorate @relation("OrgUnitDirectorate", fields: [directorateId], references: [id])
+  directorateId String
+  isActive      Boolean     @default(true)
+  controls      Control[]   @relation("ControlOrgUnit")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([directorateId, name])
+  @@index([isActive])
+}
+
+// Kontrol optimizasyon grubu — aynı veri kaynağı/test mantığını paylaşan kontroller (2026-12).
+model ControlOptimizationGroup {
+  id           String    @id @default(cuid())
+  code         String    @unique
+  name         String
+  currentState String?   @db.Text
+  opportunity  String?   @db.Text
+  proposal     String?   @db.Text
+  synergyRate  Float     @default(0) // ortaklaştırılabilir (hazırlık+uygulama) süre oranı 0-1
+  difficulty   String? // ZORLUK kodu
+  dependency   String?   @db.Text
+  isActive     Boolean   @default(true)
+  controls     Control[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 // Kontrol–yıl ilişkisi: Control kalıcı ana envanterdir, bu model o kontrolün
@@ -581,6 +663,21 @@ model ControlYearScope {
   removalReason String?   @db.Text
 
   copiedFromYear Int? // "önceki yıldan kopyala" ile oluşturulduysa kaynak yıl
+
+  // ---- BTİK yıla özel planlama değerleri (2026-12). null = kontrol varsayılanı / parametre.
+  technicalDepth       Int?
+  prepHours            Float?
+  execHours            Float?
+  evalHours            Float?
+  secondReviewHours    Float?
+  secondReviewRequired Boolean?
+  priorityCode         String?
+  plannedStartDate     DateTime? // yıl ortası ekleme: bu tarihten önceki dönemler planlanmaz
+  plannedEndDate       DateTime? // yıl içinde planlı bitiş (pasife alma)
+  planningNote         String?   @db.Text
+  // Plan uygulandığında kontrolün sınıflandırma/org/süre değerlerinin donmuş kopyası —
+  // geçmiş yıl analizleri envanterdeki sonraki değişikliklerden etkilenmez.
+  attributesSnapshot   Json?
 
   // Dönem Kontrolü iş akışı: testler onaylanınca birinci kontrolcü tamamlar (2. kontrolcüye iletir),
   // ikinci kontrolcü onaylar veya gerekçeyle iade eder. Bekliyor/Devam Ediyor testlerden türetilir.
@@ -663,6 +760,7 @@ enum AnnualPlanDraftStatus {
   CHANGES_REQUESTED
   APPROVED
   APPLIED
+  IN_REVIEW // İncelemede — onaya sunulmadan önce ön inceleme (2026-12). Arşiv: PlanningYear.status
 }
 
 // Taslaktaki tek kontrol satırının önerilen (henüz uygulanmamış) durumu.
@@ -689,6 +787,18 @@ model AnnualPlanDraftItem {
   // doğrulaması servis katmanında yapılır, draft satırı hafif kalır).
   assigneeId         String?
   secondControllerId String?
+
+  // ---- BTİK yıla özel planlama değerleri (2026-12). null = kontrol varsayılanı / parametre.
+  technicalDepth       Int?
+  prepHours            Float?
+  execHours            Float?
+  evalHours            Float?
+  secondReviewHours    Float?
+  secondReviewRequired Boolean?
+  priorityCode         String?
+  plannedStartDate     DateTime? // yıl ortası ekleme: bu tarihten önceki dönemler planlanmaz
+  plannedEndDate       DateTime? // yıl içinde planlı bitiş (pasife alma)
+  planningNote         String?   @db.Text
 
   updatedAt DateTime @updatedAt
 
@@ -871,6 +981,7 @@ enum ControlType {
 enum ControlNature {
   PREVENTIVE
   DETECTIVE
+  CORRECTIVE // Düzeltici — BTİK planlama sınıflandırması (2026-12)
 }
 
 enum ControlAutomation {
@@ -887,6 +998,8 @@ enum ControlFrequency {
   SEMI_ANNUAL
   ANNUAL
   AD_HOC
+  BIMONTHLY // 2 aylık — BTİK planlama (2026-12)
+  FOUR_MONTHLY // 4 aylık — BTİK planlama (2026-12)
 }
 
 enum ControlStatus {
@@ -1208,8 +1321,8 @@ enum FindingType {
 // ==========================================
 
 model FindingFollowUp {
-  id         String  @id @default(cuid())
-  followUpId String  @unique // Immutable business identifier: T-2026-0001-01-01
+  id         String   @id @default(cuid())
+  followUpId String   @unique // Immutable business identifier: T-2026-0001-01-01
   // Manuel aksiyon planından türeyen takipte boştur (ilişki aksiyon üzerinden kurulur).
   finding    Finding? @relation(fields: [findingId], references: [id], onDelete: Cascade)
   findingId  String?
@@ -3362,7 +3475,6 @@ model WorkflowTransition {
   @@index([entityType, entityId, createdAt])
 }
 
-
 enum AuthSource {
   LOCAL
   LDAP
@@ -3404,4 +3516,131 @@ model LdapConnection {
   createdAt             DateTime     @default(now())
   updatedAt             DateTime     @updatedAt
   users                 User[]
+}
+
+// ==========================================
+// BTİK YILLIK PLANLAMA VE KAPASİTE (2026-12)
+// Kaynak: BT İç Kontrol Planlama Platformu (HTML) — native entegrasyon. Hesaplar
+// PlanningCalcService'te (tek kaynak); bu tablolar yalnız girdi/snapshot tutar.
+// ==========================================
+
+// Planlama yılı — yıl bazlı parametre setinin yaşam döngüsü. ARCHIVED yıl salt okunur.
+model PlanningYear {
+  year           Int      @id
+  status         String   @default("ACTIVE") // ACTIVE | ARCHIVED
+  copiedFromYear Int?
+  note           String?  @db.Text
+  createdById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+// Yıl bazlı planlama parametresi (grup + kod). Yeni yıl açılırken önceki yılın seti kopyalanır;
+// planı onay sürecinde/onaylı veya arşivlenmiş yılın seti değiştirilemez (servis kuralı).
+// Gruplar: SIKLIK, DERINLIK, ALAN, ALTALAN, TUR, NITELIK, YONTEM, ONCELIK, POTANSIYEL, OTOTUR,
+// ZORLUK, VERIERISIM, UZMANLIK, SYS (sistem/kapasite/eşik), PLAN_KURAL.
+model PlanningParameter {
+  id          String   @id @default(cuid())
+  year        Int
+  group       String
+  code        String
+  name        String
+  description String?  @db.Text
+  parentCode  String?
+  value       Json?
+  isActive    Boolean  @default(true)
+  isSystem    Boolean  @default(false) // sistem parametresi: silinemez, kodu değişmez
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([year, group, code])
+  @@index([year, group])
+}
+
+// Resmî tatil (tam / yarım gün). Yıl tarih alanından türetilir.
+model Holiday {
+  id          String   @id @default(cuid())
+  date        DateTime @unique @db.Date
+  description String
+  halfDay     Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+// Ekip ve kapasite: mevcut kullanıcı + yıl bazlı kapasite profili (ayrı personel envanteri YOK).
+// Boş değerler o yılın SYS parametrelerinden alınır.
+model PlanningTeamMember {
+  id             String   @id @default(cuid())
+  year           Int
+  user           User     @relation("PlanningTeamMemberUser", fields: [userId], references: [id])
+  userId         String
+  isActive       Boolean  @default(true)
+  roleTitle      String?
+  dailyHours     Float?
+  leaveDays      Float?
+  trainingDays   Float?
+  meetingRate    Float?
+  adminRate      Float?
+  otherRate      Float?
+  reserveRate    Float?
+  expertiseCodes String[] // UZMANLIK kodları
+  areaCodes      String[] // otomatik atama önerisinde dikkate alınan ALAN kodları
+  note           String?  @db.Text
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([year, userId])
+  @@index([userId])
+}
+
+// Onaylanan yıllık planın değişmez snapshot'ı (revizyon geçmişi). Revizyon yeni satır açar,
+// önceki satırlar korunur.
+model AnnualPlanRevision {
+  id                String    @id @default(cuid())
+  year              Int
+  revisionNo        Int
+  draftRevision     Int
+  status            String    @default("APPROVED") // APPROVED | APPLIED | SUPERSEDED
+  approvedById      String?
+  approvedAt        DateTime  @default(now())
+  appliedAt         DateTime?
+  items             Json // [{controlId, controlCode, inScope, frequency, months, assigneeId, ..., unit, annual, workload}]
+  totals            Json
+  parameterSnapshot Json
+  note              String?   @db.Text
+  createdAt         DateTime  @default(now())
+
+  @@unique([year, revisionNo])
+}
+
+// Excel import işi — satır bazında önce/sonra değerleri ve sonuç raporu.
+model PlanningImportJob {
+  id          String   @id @default(cuid())
+  kind        String // CONTROL_INVENTORY | ANNUAL_PLAN
+  year        Int?
+  fileName    String
+  fileHash    String
+  status      String // APPLIED | FAILED
+  summary     Json
+  rows        Json
+  error       String?  @db.Text
+  createdById String
+  createdAt   DateTime @default(now())
+
+  @@index([createdById])
+  @@index([fileHash])
+}
+
+// Kayıtlı planlama simülasyonu senaryosu (ana veriyi değiştirmez).
+model PlanningScenario {
+  id          String   @id @default(cuid())
+  year        Int
+  name        String
+  params      Json
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([year])
 }

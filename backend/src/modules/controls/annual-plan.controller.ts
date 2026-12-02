@@ -131,6 +131,18 @@ export class AnnualPlanController {
         return this.service.previewApply(year, userId, permissions || []);
     }
 
+    /** Taslak → İncelemede (onaya sunmadan önce gözden geçirme; plan düzenlemeye kapanır). */
+    @Post(':year/review')
+    async sendToReview(@Param('year', ParseIntPipe) year: number, @CurrentUser('id') userId: string, @Body() dto: AnnualPlanTransitionDto) {
+        return this.service.sendToReview(year, userId, dto);
+    }
+
+    /** Onaylanmış plan revizyonları (değişmez snapshot'lar) — en yeni önce. */
+    @Get(':year/revisions')
+    async revisions(@Param('year', ParseIntPipe) year: number) {
+        return this.service.listRevisions(year);
+    }
+
     @Post(':year/submit')
     async submitForApproval(
         @Param('year', ParseIntPipe) year: number,

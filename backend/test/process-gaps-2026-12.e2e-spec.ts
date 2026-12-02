@@ -32,7 +32,8 @@ describe('E2E — süreç senaryo testi düzeltmeleri (2026-12)', () => {
     const id: Record<string, string> = {};
     const http = () => request(app.getHttpServer());
     const as = (who: string) => ({ Authorization: `Bearer ${tok[who]}` });
-    const day = (n: number) => new Date(Date.now() + n * 86400000).toISOString().split('T')[0];
+    // İstanbul tarihi: sunucu termin karşılaştırmasını İstanbul saatine göre yapar (UTC gece yarısı kayması olmasın).
+    const day = (n: number) => new Date(Date.now() + n * 86400000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
     const YEAR = new Date().getFullYear();
     const base = '/controls/annual-plan';
     const ws = async () => (await http().get(`${base}/${YEAR}/workspace?scope=ORG`).set(as('planner')).expect(200)).body;

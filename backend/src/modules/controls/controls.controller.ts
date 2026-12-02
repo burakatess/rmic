@@ -8,7 +8,7 @@ import { CreateAttachmentDto, UpdateAttachmentDto } from '../../common/dto/attac
 import { AccessScopeService, actionWhere, controlTestWhere, findingFullWhere, riskWhere } from '../../common/services/access-scope.service';
 import type { AccessActor, AccessContext } from '../../common/services/access-scope.service';
 import type { RelatedScopes } from './controls.service';
-import { CompleteControlTestDto, CreateControlDto, CreateControlTestDto, UpdateControlDto, SaveTestDraftDto, SetFindingLinksDto } from './dto';
+import { CompleteControlTestDto, CopyControlDto, CreateControlDto, CreateControlTestDto, PassivateControlDto, UpdateControlDto, SaveTestDraftDto, SetFindingLinksDto } from './dto';
 import { MapControlRiskDto, RequiredReasonDto } from '../../common/dto/misc-bodies.dto';
 
 @ApiTags('Controls')
@@ -180,6 +180,18 @@ export class ControlsController {
         return this.controlsService.getHistory(id);
     }
 
+    /** Kontrol sürüm geçmişi (değişmez snapshot'lar) + hangi yılın hangi sürümle planlandığı. */
+    @Get(':id/versions')
+    async getVersions(@Param('id') id: string) {
+        return this.controlsService.getVersions(id);
+    }
+
+    @Post(':id/copy')
+    @Roles('SYSTEM_ADMIN', 'RISK_CONTROL_MANAGER', 'AUDITOR')
+    async copy(@Param('id') id: string, @Body() dto: CopyControlDto, @CurrentUser('id') userId: string) {
+        return this.controlsService.copy(id, userId, dto.name);
+    }
+
     @Get(':id')
     async findOne(@Param('id') id: string, @CurrentUser() user: AccessActor) {
         return this.controlsService.findOne(id, this.related(await this.poolContext(user)));
@@ -205,8 +217,8 @@ export class ControlsController {
 
     @Patch(':id/passivate')
     @Roles('SYSTEM_ADMIN', 'RISK_CONTROL_MANAGER')
-    async passivate(@Param('id') id: string, @CurrentUser('id') userId: string) {
-        return this.controlsService.passivate(id, userId);
+    async passivate(@Param('id') id: string, @CurrentUser('id') userId: string, @Body() dto: PassivateControlDto) {
+        return this.controlsService.passivate(id, userId, dto ?? {});
     }
 
     // Kalıcı silme endpoint'i kaldırıldı — Control ana envanterdir, yerine

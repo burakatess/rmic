@@ -72,7 +72,7 @@ interface TaskRow {
 
 const frequencyLabel: Record<string, string> = {
     DAILY: 'Günlük', WEEKLY: 'Haftalık', MONTHLY: 'Aylık',
-    QUARTERLY: '3 Aylık', SEMI_ANNUAL: '6 Aylık', ANNUAL: 'Yıllık', AD_HOC: 'Arızi',
+    QUARTERLY: '3 Aylık', SEMI_ANNUAL: '6 Aylık', BIMONTHLY: '2 Aylık', FOUR_MONTHLY: '4 Aylık', ANNUAL: 'Yıllık', AD_HOC: 'Arızi',
 };
 const MONTH_LABELS_TR = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
 

@@ -59,6 +59,10 @@ interface DataTableProps<T> {
   selectedRows?: Set<string>;
   onRowSelect?: (id: string) => void;
   onSelectAll?: () => void;
+  selectAllLabel?: string;
+  allRowsSelected?: boolean;
+  selectionBusy?: boolean;
+  isRowSelectable?: (item: T) => boolean;
   showCheckbox?: boolean;
   emptyTitle?: string;
   emptyDescription?: string;
@@ -102,6 +106,10 @@ export function DataTable<T>({
   selectedRows,
   onRowSelect,
   onSelectAll,
+  selectAllLabel = 'Bu sayfadaki satırları seç',
+  allRowsSelected,
+  selectionBusy = false,
+  isRowSelectable,
   showCheckbox = false,
   emptyTitle = 'Veri bulunamadı',
   emptyDescription,
@@ -287,7 +295,8 @@ export function DataTable<T>({
   // Pagination
   const total = totalCount ?? data.length;
   const totalPages = Math.ceil(total / pageSize);
-  const isAllSelected = data.length > 0 && selectedRows?.size === data.length;
+  const selectableRows = showCheckbox ? data.filter(item => isRowSelectable?.(item) ?? true) : [];
+  const isAllSelected = allRowsSelected ?? (selectableRows.length > 0 && selectableRows.every(item => selectedRows?.has(rowKey(item))));
 
   const activeFilterCount = Object.values(columnFilters).filter(v => v && v !== '').length;
 
@@ -424,6 +433,8 @@ export function DataTable<T>({
                   <input
                     type="checkbox"
                     checked={isAllSelected}
+                    aria-label={selectAllLabel}
+                    disabled={loading || selectionBusy || selectableRows.length === 0}
                     onChange={onSelectAll}
                     className="w-4 h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500"
                   />
@@ -581,6 +592,8 @@ export function DataTable<T>({
                         <input
                           type="checkbox"
                           checked={isSelected}
+                          aria-label="Satırı seç"
+                          disabled={selectionBusy || isRowSelectable?.(item) === false}
                           onChange={() => onRowSelect?.(key)}
                           className="w-4 h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500"
                         />

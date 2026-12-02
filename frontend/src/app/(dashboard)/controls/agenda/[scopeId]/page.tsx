@@ -12,7 +12,7 @@ type BV = 'critical' | 'high' | 'medium' | 'low' | 'info' | 'success' | 'warning
 
 const frequencyLabel: Record<string, string> = {
     DAILY: 'Günlük', WEEKLY: 'Haftalık', MONTHLY: 'Aylık',
-    QUARTERLY: '3 Aylık', SEMI_ANNUAL: '6 Aylık', ANNUAL: 'Yıllık', AD_HOC: 'Arızi',
+    QUARTERLY: '3 Aylık', SEMI_ANNUAL: '6 Aylık', BIMONTHLY: '2 Aylık', FOUR_MONTHLY: '4 Aylık', ANNUAL: 'Yıllık', AD_HOC: 'Arızi',
 };
 const taskStatusLabel: Record<string, { label: string; variant: BV }> = {
     BEKLIYOR: { label: 'Bekliyor', variant: 'neutral' },

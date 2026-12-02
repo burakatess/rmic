@@ -60,7 +60,7 @@ export interface AnnualPlanWorkspace {
     year: number;
     draftId: string;
     draftRevision: number;
-    draftStatus: 'OPEN' | 'PENDING_APPROVAL' | 'CHANGES_REQUESTED' | 'APPROVED' | 'APPLIED';
+    draftStatus: 'OPEN' | 'IN_REVIEW' | 'PENDING_APPROVAL' | 'CHANGES_REQUESTED' | 'APPROVED' | 'APPLIED';
     /** Backend hesaplar (annual-plan.service getWorkspace): onay/değişiklik isteme yetenekleri. */
     capabilities?: { canApprove: boolean; canRequestChanges: boolean };
     draftUpdatedAt: string;
@@ -118,6 +118,7 @@ export interface AnnualPlanConflict {
 }
 
 export interface AnnualPlanPreview {
+    savedAssignmentDecisions?: AnnualPlanAssignmentDecision[];
     toAdd: { controlId: string; controlCode: string; name: string; frequency: string; periodCount: number; assigneeId: string | null; secondControllerId: string | null }[];
     toRemove: { controlId: string; controlCode: string; name: string }[];
     toModify: {

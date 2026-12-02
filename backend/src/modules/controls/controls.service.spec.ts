@@ -79,7 +79,7 @@ describe('ControlsService.create — mükerrer Kontrol Kodu', () => {
         }).compile();
         const service = module.get<ControlsService>(ControlsService);
 
-        await expect(service.create({ controlId: 'BTK.0001' }, 'user-1')).rejects.toMatchObject({
+        await expect(service.create({ controlId: 'BTK.0001', description: 'Yarış testi kontrolü' }, 'user-1')).rejects.toMatchObject({
             status: 409,
             response: expect.objectContaining({
                 code: 'CONTROL_CODE_ALREADY_EXISTS',
@@ -109,6 +109,8 @@ describe('ControlsService.update — Control.version artışı', () => {
             },
             directorate: { findUnique: jest.fn() },
             auditLog: { create: jest.fn().mockResolvedValue({}) },
+            // 2026-12: sürümlenen alan değişince ControlVersion satırı aynı işlemde yazılır
+            controlVersion: { create: jest.fn().mockResolvedValue({}) },
             // update() sonunda findOne çağrılır: test kişileri + testlere bağlı bulgular
             user: { findMany: jest.fn().mockResolvedValue([]) },
             controlTestFindingLink: { findMany: jest.fn().mockResolvedValue([]) },
@@ -123,6 +125,7 @@ describe('ControlsService.update — Control.version artışı', () => {
 
     it('description değişince version artırılır', async () => {
         await service.update('ctl-1', { description: 'Yeni Açıklama' }, 'user-1');
+        expect(prisma.controlVersion.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ controlId: 'ctl-1', changedKeys: ['description'] }) }));
         const updateData = prisma.control.update.mock.calls[0][0].data;
         expect(updateData.version).toEqual({ increment: 1 });
     });
