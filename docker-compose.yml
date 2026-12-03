@@ -46,9 +46,33 @@ services:
       # geçişi (prisma/permission-migration.ts) + DirectorateMembership kayıtları. Geri dönüş:
       # "false" + RECORD_SCOPE_ENFORCEMENT_DISABLED_REASON (docs/access-scope.md).
       RECORD_SCOPE_ENFORCEMENT: "true"
+      # Doküman Yönetimi (2026-12): virüs taraması (clamd INSTREAM) ve yerel disk deposu.
+      # Tarayıcı erişilemezse dosyalar karantinada bekler (temiz sayılmaz); iş yeniden denenir.
+      CLAMAV_HOST: clamav
+      CLAMAV_PORT: "3310"
+      DOCUMENT_STORAGE_DRIVER: local
+      DOCUMENT_STORAGE_DIR: /app/uploads/documents
     depends_on:
       postgres:
         condition: service_healthy
+      clamav:
+        # İmza indirme ilk açılışta birkaç dakika sürer; backend beklemez (kuyruk yeniden dener).
+        condition: service_started
+
+  # Virüs tarayıcı (kullanıcı kararı 2026-12-03). Dışarıya port açılmaz; yalnız backend erişir.
+  # İmzalar freshclam ile güncellenir ve volume'de kalıcıdır. Bellek: ~1–1,5 GB.
+  clamav:
+    # clamav/clamav:stable arm64 yayımlamıyor; resmi Debian tabanlı imaj amd64 + arm64 destekler.
+    image: clamav/clamav-debian:stable
+    restart: unless-stopped
+    volumes:
+      - clamav_db:/var/lib/clamav
+    healthcheck:
+      test: ["CMD-SHELL", "clamdcheck.sh"]
+      interval: 60s
+      timeout: 10s
+      retries: 5
+      start_period: 300s
 
   frontend:
     build:
@@ -71,3 +95,4 @@ services:
 
 volumes:
   postgres_data:
+  clamav_db:

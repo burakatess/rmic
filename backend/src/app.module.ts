@@ -28,6 +28,7 @@ import { ApprovalsModule } from './modules/approvals/approvals.module';
 import { AiModule } from './modules/ai/ai.module';
 import { KnowledgeModule } from './modules/knowledge/knowledge.module';
 import { LibraryModule } from './modules/library/library.module';
+import { DocumentsModule } from './modules/documents/documents.module';
 import { RiskSimulationModule } from './modules/risk-simulation/risk-simulation.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { WorkflowModule } from './modules/workflow/workflow.module';
@@ -73,6 +74,7 @@ import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
     AiModule,
     KnowledgeModule,
     LibraryModule,
+    DocumentsModule,
     RiskSimulationModule,
     DashboardModule,
     WorkflowModule,

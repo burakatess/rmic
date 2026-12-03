@@ -26,6 +26,7 @@ export const OFFBOARD_CATEGORIES = [
     'PLAN_DRAFT_ASSIGNEE', 'PLAN_DRAFT_SECOND_CONTROLLER',
     'CONTROL_OWNER', 'CONTROL_TEST_PERFORMER', 'CONTROL_REVIEWER',
     'RISK_OWNER', 'RISK_RESPONSIBLE', 'RISK_MGMT_CONTROL_OWNER', 'GMY_RESPONSIBLE',
+    'DOCUMENT_OWNER',
 ] as const;
 export type OffboardCategory = typeof OFFBOARD_CATEGORIES[number];
 
@@ -51,6 +52,7 @@ export const OFFBOARD_CATEGORY_LABELS: Record<OffboardCategory, string> = {
     RISK_RESPONSIBLE: 'Risk sorumlusu',
     RISK_MGMT_CONTROL_OWNER: 'Risk yönetimi kontrolü sahipliği',
     GMY_RESPONSIBLE: 'GMY sorumlusu',
+    DOCUMENT_OWNER: 'Doküman sahipliği',
 };
 
 // Açık iş filtreleri — kapalı/iptal/silinmiş kayıtlar geçmiştir.
@@ -65,7 +67,7 @@ type Db = Prisma.TransactionClient | PrismaService;
 /** Kategori → tablo/alan ve "karşı kontrolcü" alanı (görev ayrılığı denetimi için). */
 interface CategoryDef {
     model: 'action' | 'finding' | 'findingFollowUp' | 'controlTest' | 'controlYearScope' | 'annualPlanDraftItem'
-        | 'control' | 'risk' | 'riskManagementControl' | 'gmy';
+        | 'control' | 'risk' | 'riskManagementControl' | 'gmy' | 'document';
     entityType: string;
     field: string;
     open: () => Record<string, unknown>;
@@ -97,6 +99,8 @@ const DEFS: Record<OffboardCategory, CategoryDef> = {
     RISK_RESPONSIBLE: { model: 'risk', entityType: 'Risk', field: 'riskSorumlusuId', open: () => ({ deletedAt: null }) },
     RISK_MGMT_CONTROL_OWNER: { model: 'riskManagementControl', entityType: 'RiskManagementControl', field: 'ownerId', open: () => ({ isActive: true }) },
     GMY_RESPONSIBLE: { model: 'gmy', entityType: 'Gmy', field: 'responsibleUserId', open: () => ({ isActive: true }) },
+    // Doküman Yönetimi (2026-12): silinmemiş dokümanın sahipliği açık iştir (arşivlenmiş dahil — sorumlu kalmalı).
+    DOCUMENT_OWNER: { model: 'document', entityType: 'Document', field: 'ownerId', open: () => ({ deletedAt: null }), expectedPermission: ['document:edit'] },
 };
 
 export interface OffboardConflictRecord {
@@ -146,6 +150,7 @@ const RECORD_LABELS: Partial<Record<CategoryDef['model'], { select: Record<strin
     controlYearScope: { select: { year: true, code: true, control: { select: { controlId: true, name: true } } }, text: r => `${r.code ?? r.control?.controlId} · ${r.year} — ${short(r.control?.name)}` },
     annualPlanDraftItem: { select: { draft: { select: { year: true } }, control: { select: { controlId: true, name: true } } }, text: r => `${r.control?.controlId} · ${r.draft?.year} taslağı — ${short(r.control?.name)}` },
     control: { select: { controlId: true, name: true }, text: r => `${r.controlId} — ${short(r.name)}` },
+    document: { select: { code: true, title: true }, text: r => `${r.code} — ${short(r.title)}` },
 };
 
 @Injectable()
@@ -208,6 +213,9 @@ export class UserOffboardingService {
             () => q.planningScenario.count({ where: { createdById: userId } }),
             () => q.annualPlanRevision.count({ where: { approvedById: userId } }),
             () => q.controlVersion.count({ where: { createdById: userId } }),
+            // Doküman Yönetimi (2026-12): oluşturma/yükleme/sahiplik geçmişi. (Nesne erişim izni geçmiş değildir; tam silmede cascade.)
+            () => q.document.count({ where: { OR: [{ ownerId: userId }, { createdById: userId }] } }),
+            () => q.documentVersion.count({ where: { uploadedById: userId } }),
         ];
         let total = 0;
         for (const run of queries) total += await run(); // sıralı (transaction istemcisi)
