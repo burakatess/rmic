@@ -19,6 +19,8 @@ export const DEFAULT_PORTS = { LDAP: 389, LDAPS: 636 } as const;
 
 /** RFC 4515 filtre kaçışı — kullanıcı girdisi filtreye asla ham eklenmez (LDAP enjeksiyonu). */
 export function escapeLdapFilter(value: string): string {
+    // RFC 4515 NUL (\u0000) karakterinin kaçışlanmasını şart koşar; kaldırılırsa enjeksiyon açığı doğar.
+    // eslint-disable-next-line no-control-regex -- kasıtlı: NUL filtrede kaçışlanmalı (RFC 4515)
     return value.replace(/[\\*()\u0000]/g, c => `\\${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
 }
 
