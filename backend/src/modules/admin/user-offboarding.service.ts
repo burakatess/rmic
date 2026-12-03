@@ -202,6 +202,12 @@ export class UserOffboardingService {
             () => q.riskManagementControl.count({ where: { ownerId: userId } }),
             () => q.gmy.count({ where: { responsibleUserId: userId } }),
             () => q.directorateMembership.count({ where: { createdById: userId } }),
+            // BTİK planlama (2026-12): yıl bazlı ekip/kapasite profili (FK) ve import/senaryo/revizyon kayıtları geçmiştir.
+            () => q.planningTeamMember.count({ where: { userId } }),
+            () => q.planningImportJob.count({ where: { createdById: userId } }),
+            () => q.planningScenario.count({ where: { createdById: userId } }),
+            () => q.annualPlanRevision.count({ where: { approvedById: userId } }),
+            () => q.controlVersion.count({ where: { createdById: userId } }),
         ];
         let total = 0;
         for (const run of queries) total += await run(); // sıralı (transaction istemcisi)

@@ -2,7 +2,8 @@ import { Injectable, NotFoundException, BadRequestException, ConflictException, 
 import { PrismaService } from '../../prisma';
 import { AccessScopeService } from '../../common/services/access-scope.service';
 import { controllerIneligibility } from '../../common/services/controller-eligibility';
-import { computeScopePeriods, computeMonthGroup, monthNumbersToLabels, scopeMonthsFor, ScopePeriod } from './control-period.util';
+import { controlSnapshot, SNAPSHOT_CONTROL_INCLUDE } from './planning/planning-snapshot';
+import { computeScopePeriods, computeMonthGroup, monthNumbersToLabels, scopeMonthsFor, ScopePeriod, filterPeriodsByValidity, shiftToWorkDay } from './control-period.util';
 import { AddScopeDto, BulkAddScopeDto, ChangePeriodicityDto, CopyScopeDto, RemoveScopeDto } from './dto/control-scope.dto';
 import { nextTestCode } from './test-code.util';
 import { computePeriodCode } from './period-code.util';
@@ -45,6 +46,11 @@ export class ControlScopeService {
         periods: ScopePeriod[],
     ): Promise<number> {
         if (periods.length === 0) return 0;
+        // 2026-12 (BTİK planlama): yıla özel planlanan başlangıç/bitiş dışındaki dönemler için görev açılmaz;
+        // hedef tarih resmî tatili de atlar. (Kontrol düzeyindeki geçerlilik tarihleri kaldırıldı.)
+        // Tablolar boşsa davranış öncekiyle aynıdır (yalnız hafta sonu → Cuma).
+        periods = await this.applyPlanningCalendar(tx, scope, control.id, periods);
+        if (periods.length === 0) return 0;
         // testNo: (control,year) bazlı atomik sayaç — RecordCounter üzerinden
         // her çağrı gerçek, taahhüt-beklemeyen bir artış görür (bkz. test-code.util.ts).
         const rows: any[] = [];
@@ -61,6 +67,33 @@ export class ControlScopeService {
         }
         const result = await tx.controlTest.createMany({ data: rows, skipDuplicates: true });
         return result.count;
+    }
+
+    /** Kapsama yazılacak planlama verisi: verilen yıla özel değerler + kontrol snapshot'ı (verilmediyse güncel kontrolden). */
+    private async scopePlanningData(tx: any, controlId: string, given?: Record<string, unknown>): Promise<Record<string, unknown>> {
+        const out: Record<string, unknown> = { ...(given ?? {}) };
+        if (out.attributesSnapshot === undefined && tx.control?.findUnique) {
+            const c = await tx.control.findUnique({ where: { id: controlId }, include: SNAPSHOT_CONTROL_INCLUDE });
+            if (c) out.attributesSnapshot = controlSnapshot(c);
+        }
+        return out;
+    }
+
+    private async applyPlanningCalendar(tx: any, scope: { id: string; year: number }, controlId: string, periods: ScopePeriod[]): Promise<ScopePeriod[]> {
+        void controlId;
+        const scopeRow = tx.controlYearScope?.findUnique ? await tx.controlYearScope.findUnique({ where: { id: scope.id }, select: { plannedStartDate: true, plannedEndDate: true } }) : null;
+        let out = filterPeriodsByValidity(periods, scopeRow?.plannedStartDate ?? null, scopeRow?.plannedEndDate ?? null);
+        if (tx.holiday?.findMany && out.length) {
+            const hol = await tx.holiday.findMany({
+                where: { halfDay: false, date: { gte: new Date(Date.UTC(scope.year - 1, 11, 1)), lte: new Date(Date.UTC(scope.year + 1, 0, 31)) } },
+                select: { date: true },
+            });
+            if (hol.length) {
+                const set = new Set<string>(hol.map((h: { date: Date }) => h.date.toISOString().slice(0, 10)));
+                out = out.map(p => ({ ...p, targetDate: shiftToWorkDay(p.targetDate, set) }));
+            }
+        }
+        return out;
     }
 
     /**
@@ -207,6 +240,9 @@ export class ControlScopeService {
                 const assigneeId = dto.assigneeId !== undefined ? (dto.assigneeId || null) : undefined;
                 const secondControllerId = dto.secondControllerId !== undefined ? (dto.secondControllerId || null) : undefined;
 
+                // BTİK planlama (2026-12): yıla özel planlama değerleri (Yıllık Plan uygulamasından) ve
+                // kontrolün sınıflandırma snapshot'ı — görev üretiminden ÖNCE yazılır (geçerlilik filtresi bunları okur).
+                const planning = await this.scopePlanningData(tx, controlId, (dto as any).planning);
                 if (!scope) {
                     // Dönem Kontrolü kodu + kontrol tanımı snapshot'ı — yalnızca YENİ
                     // dönem kaydı oluşturulurken donar (madde 11/17). Reaktivasyonda
@@ -219,6 +255,7 @@ export class ControlScopeService {
                             controlVersion: control.version,
                             snapshotName: control.name, snapshotDescription: control.description,
                             snapshotTestSteps: control.testSteps, snapshotMehaz: control.mehaz,
+                            ...planning,
                         },
                     });
                     action = 'SCOPE_ADD';
@@ -228,6 +265,7 @@ export class ControlScopeService {
                         where: { id: scope.id },
                         data: {
                             status: 'ACTIVE', addedById: userId, addedAt: new Date(), removedById: null, removedAt: null, removalReason: null,
+                            ...planning,
                             ...(assigneeId !== undefined ? { assigneeId } : {}),
                             ...(secondControllerId !== undefined ? { secondControllerId } : {}),
                         },
@@ -593,13 +631,17 @@ export class ControlScopeService {
             const oldValue = {
                 controlVersion: scope.controlVersion, snapshotName: scope.snapshotName,
                 snapshotDescription: scope.snapshotDescription, snapshotTestSteps: scope.snapshotTestSteps, snapshotMehaz: scope.snapshotMehaz,
+                attributesSnapshot: (scope as any).attributesSnapshot ?? null,
             };
+            // Yeni sürüm açıkça uygulanınca planlama snapshot'ı da (sınıflandırma, süreler, ilişkiler) yenilenir.
+            const planning = await this.scopePlanningData(tx, scope.controlId, undefined);
             const newScope = await tx.controlYearScope.update({
                 where: { id: scope.id },
                 data: {
                     controlVersion: scope.control.version,
                     snapshotName: scope.control.name, snapshotDescription: scope.control.description,
                     snapshotTestSteps: scope.control.testSteps, snapshotMehaz: scope.control.mehaz,
+                    ...(planning.attributesSnapshot !== undefined ? { attributesSnapshot: planning.attributesSnapshot as any } : {}),
                 },
             });
             await tx.auditLog.create({

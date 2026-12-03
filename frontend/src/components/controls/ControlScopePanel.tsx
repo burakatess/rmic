@@ -9,7 +9,7 @@ import { PermissionGate } from '@/components/auth/AuthProvider';
 
 const frequencyLabel: Record<string, string> = {
     DAILY: 'Günlük', WEEKLY: 'Haftalık', MONTHLY: 'Aylık',
-    QUARTERLY: '3 Aylık', SEMI_ANNUAL: '6 Aylık', ANNUAL: 'Yıllık', AD_HOC: 'Arızi',
+    QUARTERLY: '3 Aylık', SEMI_ANNUAL: '6 Aylık', BIMONTHLY: '2 Aylık', FOUR_MONTHLY: '4 Aylık', ANNUAL: 'Yıllık', AD_HOC: 'Arızi',
 };
 
 const FREQUENCY_OPTIONS = Object.entries(frequencyLabel).map(([value, label]) => ({ value, label }));

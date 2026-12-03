@@ -1,12 +1,11 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { Fragment, useState, useEffect, useMemo, useCallback } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import api from '@/lib/api';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { useToast } from '@/components/ui/Toast';
-import ImportControlModal from '@/components/modals/ImportControlModal';
 import ScopeAddModal from '@/components/modals/ScopeAddModal';
 import { PermissionGate } from '@/components/auth/AuthProvider';
 import { FREQUENCY_LABELS } from '@/lib/control-labels';
@@ -18,7 +17,17 @@ import { DeletionApproversNote } from '@/components/workflow/DeletionApproversNo
 interface Control {
     id: string;
     controlId: string;
-    name: string;
+    description: string;
+    unit: string;
+    area: string;
+    subArea: string;
+    kind: string;
+    nature: string;
+    method: string;
+    technicalDepth: number | null;
+    hours: { unit: Record<HourKey, number>; src: Record<HourKey, string> } | null;
+    parameterYear: number | null;
+    frequencyLabel: string;
     mehaz: string;
     type: string;
     frequency: string;
@@ -27,7 +36,8 @@ interface Control {
     lastTestDate: string | null;
     effectivenessStatus: string;
     status: 'ACTIVE' | 'PASSIVE';
-    scopeYears: number[];
+    optionalDetails: Record<SupplementaryColumn, string>;
+    gmy: string;
     /** Bu yılın test uyumu (sunucu özeti) */
     tests: { year: number; planned: number; completed: number; overdue: number; nextPlannedDate: string | null };
     openFindingCount: number;
@@ -39,9 +49,56 @@ interface Control {
 const CONTROL_DELETE_REQUESTERS = ['SYSTEM_ADMIN', 'RISK_CONTROL_MANAGER', 'AUDITOR'];
 
 type TabKey = 'all' | 'active' | 'overdue' | 'findings' | 'mine';
-type SortKey = 'controlId' | 'name' | 'lastTestDate' | 'nextPlannedDate';
+type SortKey = 'controlId' | 'description' | 'lastTestDate' | 'nextPlannedDate';
 
-const PAGE_SIZE = 20;
+const PAGE_SIZES = [25, 50, 100];
+const HOUR_COLUMNS = {
+    hz: 'Hazırlık Süresi (Saat)',
+    uyg: 'Uygulama Süresi (Saat)',
+    deg: 'Değerlendirme Süresi (Saat)',
+    ik: 'İkinci Kontrolcü Süresi (Saat)',
+} as const;
+type HourKey = keyof typeof HOUR_COLUMNS;
+const HOUR_KEYS = Object.keys(HOUR_COLUMNS) as HourKey[];
+
+const SUPPLEMENTARY_COLUMNS = {
+    secondReviewRequired: 'İkinci Kontrolcü Gerekli',
+    planningNote: 'Planlama Notu',
+    testSteps: 'Test Adımları',
+    contactPerson: 'İletişim Kişisi',
+    notes: 'Kontrolör Notu',
+};
+type SupplementaryColumn = keyof typeof SUPPLEMENTARY_COLUMNS;
+const SUPPLEMENTARY_KEYS = Object.keys(SUPPLEMENTARY_COLUMNS) as SupplementaryColumn[];
+
+const INVENTORY_COLUMNS = {
+    gmy: 'GMY',
+    directorate: 'Direktörlük',
+    unit: 'Birim',
+    area: 'Kontrol Alanı',
+    subArea: 'Kontrol Alt Alanı',
+    kind: 'Kontrol Türü',
+    nature: 'Kontrol Niteliği',
+    method: 'Kontrol Yöntemi',
+    frequency: 'Kontrol Sıklığı',
+    technicalDepth: 'Teknik Derinlik',
+    ...HOUR_COLUMNS,
+    mehaz: 'Mehaz',
+    status: 'Durum',
+    ...SUPPLEMENTARY_COLUMNS,
+    owner: 'Sahip',
+    progress: 'Test uyumu',
+    lastTestDate: 'Son test',
+    nextPlannedDate: 'Sonraki test',
+    findings: 'Bulgu',
+};
+type InventoryColumn = keyof typeof INVENTORY_COLUMNS;
+const OPTIONAL_COLUMNS = Object.keys(INVENTORY_COLUMNS) as InventoryColumn[];
+const OPERATION_COLUMNS: InventoryColumn[] = [...SUPPLEMENTARY_KEYS, 'owner', 'progress', 'lastTestDate', 'nextPlannedDate', 'findings'];
+const DEFAULT_COLUMNS = OPTIONAL_COLUMNS.filter(key => !OPERATION_COLUMNS.includes(key));
+const COLUMN_PREFERENCE = 'rmic.controls.inventory.columns.v2';
+const PREVIOUS_COLUMN_PREFERENCE = 'rmic.controls.inventory.columns';
+const HOURS_FORMAT = new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 2 });
 const SOLID = { blue: '#2563eb', green: '#16a34a', red: '#dc2626', amber: '#d97706', violet: '#7c3aed' } as const;
 
 const effectivenessLabel: Record<string, { label: string; cls: string }> = {
@@ -110,7 +167,6 @@ export default function ControlInventoryPage() {
     const [controls, setControls] = useState<Control[]>([]);
     const [loading, setLoading] = useState(true);
     const [selectedRows, setSelectedRows] = useState<Set<string>>(new Set());
-    const [importModalOpen, setImportModalOpen] = useState(false);
     const [scopeModalOpen, setScopeModalOpen] = useState(false);
     // Seçili kontroller için toplu silme talebi (üst araç çubuğu).
     const [deleteOpen, setDeleteOpen] = useState(false);
@@ -122,18 +178,51 @@ export default function ControlInventoryPage() {
     const [filters, setFilters] = useState({ directorate: '', frequency: '', owner: '', type: '' });
     const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'controlId', dir: 'asc' });
     const [page, setPage] = useState(1);
+    const [pageSize, setPageSize] = useState(50);
+    const [visibleColumns, setVisibleColumns] = useState<InventoryColumn[]>(DEFAULT_COLUMNS);
+
+    useEffect(() => {
+        try {
+            const saved = JSON.parse(localStorage.getItem(COLUMN_PREFERENCE) ?? 'null');
+            if (Array.isArray(saved)) {
+                setVisibleColumns(OPTIONAL_COLUMNS.filter(key => saved.includes(key)));
+                return;
+            }
+            const previous = JSON.parse(localStorage.getItem(PREVIOUS_COLUMN_PREFERENCE) ?? 'null');
+            if (Array.isArray(previous)) {
+                setVisibleColumns(OPTIONAL_COLUMNS.filter(key => previous.includes(key) || DEFAULT_COLUMNS.includes(key)));
+            }
+        } catch { /* Depolama kullanılamadığında varsayılan kolonlar gösterilir. */ }
+    }, []);
+
+    const saveColumns = (columns: InventoryColumn[]) => {
+        setVisibleColumns(columns);
+        try { localStorage.setItem(COLUMN_PREFERENCE, JSON.stringify(columns)); } catch { /* Oturum içi tercih kullanılabilir. */ }
+    };
+    const hasColumn = (key: InventoryColumn) => visibleColumns.includes(key);
 
     const fetchControls = useCallback(async () => {
         try {
             setLoading(true);
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const data = await api.getControls() as any;
-            const list = Array.isArray(data) ? data : (data.data || []);
+            const result = await api.getControls({ sortBy: 'id', sortOrder: 'asc', inventory: 'true' });
+            const list = Array.isArray(result) ? result : result.data;
+            if (result.pagination?.truncated) showError('Liste sınırına ulaşıldı', `İlk ${list.length} kayıt gösteriliyor. Toplam ${result.pagination.total} kontrol var.`);
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             setControls(list.map((c: any): Control => ({
                 id: String(c.id),
                 controlId: String(c.controlId || ''),
-                name: String(c.name || ''),
+                description: c.description ?? '',
+                unit: c.orgUnit?.name ?? '',
+                area: c.inventoryDetails?.area ?? c.areaCode ?? '',
+                subArea: c.inventoryDetails?.subArea ?? c.subAreaCode ?? '',
+                kind: c.inventoryDetails?.kind ?? c.kindCode ?? '',
+                nature: c.inventoryDetails?.nature ?? c.nature ?? '',
+                method: c.inventoryDetails?.method ?? c.methodCode ?? '',
+                technicalDepth: c.technicalDepth ?? null,
+                hours: c.inventoryDetails?.hours ?? null,
+                parameterYear: c.inventoryDetails?.parameterYear ?? null,
+                frequencyLabel: c.inventoryDetails?.frequency ?? FREQUENCY_LABELS[c.frequency] ?? c.frequency,
                 mehaz: String(c.mehaz || ''),
                 type: String(c.type || 'IT_GENERAL'),
                 frequency: String(c.frequency || 'MONTHLY'),
@@ -142,7 +231,12 @@ export default function ControlInventoryPage() {
                 lastTestDate: c.lastTestDate ? String(c.lastTestDate) : null,
                 effectivenessStatus: String(c.effectivenessStatus || 'NOT_TESTED'),
                 status: c.displayStatus === 'AKTIF' ? 'ACTIVE' : 'PASSIVE',
-                scopeYears: Array.isArray(c.scopeYears) ? c.scopeYears : [],
+                gmy: String(c.directorateRel?.gmyUnit?.name || c.gmy || ''),
+                optionalDetails: {
+                    secondReviewRequired: c.secondReviewRequired == null ? 'Periyot varsayılanı' : c.secondReviewRequired ? 'Evet' : 'Hayır',
+                    planningNote: c.planningNote ?? '', testSteps: c.testSteps ?? '',
+                    contactPerson: c.inventoryDetails?.contactPerson ?? '', notes: c.notes ?? '',
+                },
                 tests: {
                     year: c.testSummary?.year ?? new Date().getFullYear(),
                     planned: c.testSummary?.planned ?? 0, completed: c.testSummary?.completed ?? 0,
@@ -185,7 +279,7 @@ export default function ControlInventoryPage() {
         const isBT = (t: string) => ['IT_GENERAL', 'IT_APPLICATION', 'BT'].includes(t);
         const rows = controls.filter(c =>
             tabFns[tab](c)
-            && (!q || c.name.toLowerCase().includes(q) || c.controlId.toLowerCase().includes(q) || c.owner.name.toLowerCase().includes(q) || c.mehaz.toLowerCase().includes(q))
+            && (!q || c.controlId.toLowerCase().includes(q) || c.description.toLowerCase().includes(q) || c.owner.name.toLowerCase().includes(q) || c.mehaz.toLowerCase().includes(q))
             && (!filters.directorate || c.directorate === filters.directorate)
             && (!filters.frequency || c.frequency === filters.frequency)
             && (!filters.owner || c.owner.name === filters.owner)
@@ -199,9 +293,9 @@ export default function ControlInventoryPage() {
         return rows;
     }, [controls, tab, tabFns, search, filters, sort]);
 
-    const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+    const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
     const safePage = Math.min(page, pageCount);
-    const pageRows = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+    const pageRows = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
 
     // ── KPI'lar ────────────────────────────────────────────────────────────────
     const total = controls.length;
@@ -244,6 +338,7 @@ export default function ControlInventoryPage() {
         return n;
     });
 
+    const columnCount = visibleColumns.length + 4;
     const th = 'px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500 bg-slate-50 border-b border-slate-100 whitespace-nowrap';
     const sortable = (key: SortKey, label: string) => (
         <th className={th} aria-sort={sort.key === key ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
@@ -254,7 +349,7 @@ export default function ControlInventoryPage() {
     );
 
     const tabs: Array<{ key: TabKey; label: string }> = [
-        { key: 'all', label: 'Tümü' }, { key: 'active', label: 'Etkin' }, { key: 'overdue', label: 'Test gecikmiş' },
+        { key: 'all', label: 'Tümü' }, { key: 'active', label: 'Aktif' }, { key: 'overdue', label: 'Test gecikmiş' },
         { key: 'findings', label: 'Bulgulu' }, { key: 'mine', label: 'Benim' },
     ];
 
@@ -271,7 +366,7 @@ export default function ControlInventoryPage() {
                     {selectedRows.size > 0 && (
                         <PermissionGate permission="control:*">
                             <button type="button" onClick={() => setScopeModalOpen(true)} className="h-9 px-3.5 rounded-lg border border-blue-300 bg-blue-50 text-[13px] font-medium text-blue-700">
-                                {selectedRows.size} Kontrolü Kapsama Al
+                                {selectedRows.size} Kontrolü Plan Taslağına Al
                             </button>
                         </PermissionGate>
                     )}
@@ -283,7 +378,11 @@ export default function ControlInventoryPage() {
                             {selectedRows.size > 0 ? `${selectedRows.size} Kontrol İçin Silme Talebi` : 'Silme Talebi'}
                         </button>
                     )}
-                    <button type="button" onClick={() => setImportModalOpen(true)} className="h-9 px-3.5 rounded-lg border border-slate-300 bg-white text-[13px] font-medium text-slate-700 hover:bg-slate-50">İçe Aktar</button>
+                    <PermissionGate permission="control:*">
+                        <Link href="/controls/planning/import-export" className="inline-flex h-9 items-center rounded-lg border border-slate-300 bg-white px-3.5 text-[13px] font-medium text-slate-700 hover:bg-slate-50">
+                            İçe Aktar
+                        </Link>
+                    </PermissionGate>
                     <Link href="/controls/new" className="h-9 px-4 inline-flex items-center rounded-lg bg-blue-600 text-[13px] font-semibold text-white hover:bg-blue-700">+ Yeni Kontrol</Link>
                 </div>
             </div>
@@ -291,14 +390,14 @@ export default function ControlInventoryPage() {
             {/* KPI'lar */}
             <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
                 <Kpi label="Toplam kontrol" value={total} sub="envanterde" color={SOLID.blue} percent={total ? 100 : 0} active={tab === 'all' && !hasFilter} onClick={clearAll} />
-                <Kpi label="Etkin" value={tabCounts.active} sub={`%${pct(tabCounts.active, total)}`} color={SOLID.green} percent={pct(tabCounts.active, total)} active={tab === 'active'} onClick={() => { setTab('active'); setPage(1); }} />
+                <Kpi label="Aktif" value={tabCounts.active} sub={`%${pct(tabCounts.active, total)}`} color={SOLID.green} percent={pct(tabCounts.active, total)} active={tab === 'active'} onClick={() => { setTab('active'); setPage(1); }} />
                 <Kpi label="Testi geciken" value={overdueControls} sub={`%${pct(overdueControls, total)}`} color={SOLID.red} percent={pct(overdueControls, total)} active={tab === 'overdue'} onClick={() => { setTab('overdue'); setPage(1); }} />
                 <Kpi label="Bulgulu kontrol" value={withFindings} sub={`${openFindings} açık bulgu`} color={SOLID.amber} percent={pct(withFindings, total)} active={tab === 'findings'} onClick={() => { setTab('findings'); setPage(1); }} />
                 <Kpi label="Test uyumu" value={`%${pct(completed, planned)}`} sub={`${completed} / ${planned} tamamlanan`} color={SOLID.violet} percent={pct(completed, planned)} />
             </div>
 
             {/* Liste */}
-            <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <section className="bg-white border border-slate-200 rounded-xl">
                 <div className="flex flex-wrap items-center gap-2.5 px-4 py-3 border-b border-slate-100">
                     <div className="flex gap-1 bg-slate-100 p-[3px] rounded-lg" role="tablist" aria-label="Kontrol görünümü">
                         {tabs.map(t => (
@@ -309,32 +408,47 @@ export default function ControlInventoryPage() {
                         ))}
                     </div>
                     <div className="flex-1" />
-                    <input value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} placeholder="Kod, isim veya sahip ara"
+                    <input value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} placeholder="Kod, tanım veya sahip ara"
                         aria-label="Kontrol ara" className="h-8 w-[200px] px-3 rounded-lg border border-slate-200 text-[12.5px] outline-none focus:border-blue-400" />
                     <Select value={filters.directorate} onChange={setF('directorate')} label="Direktörlük" options={options.directorate} />
                     <Select value={filters.frequency} onChange={setF('frequency')} label="Sıklık" options={options.frequency} />
                     <Select value={filters.owner} onChange={setF('owner')} label="Sahip" options={options.owner} />
                     <Select value={filters.type} onChange={setF('type')} label="Tip" options={[{ value: 'BT', label: 'BT' }, { value: 'BT_DISI', label: 'BT Dışı' }]} />
+                    <details className="relative">
+                        <summary className="flex h-8 cursor-pointer list-none items-center rounded-lg border border-slate-200 px-3 font-medium text-slate-700 hover:bg-slate-50">
+                            Kolonlar
+                        </summary>
+                        <div className="absolute right-0 z-20 mt-1 max-h-[50vh] w-72 overflow-auto rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
+                            {OPTIONAL_COLUMNS.map(key => (
+                                <label key={key} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-slate-50">
+                                    <input type="checkbox" checked={hasColumn(key)} onChange={() => saveColumns(hasColumn(key) ? visibleColumns.filter(column => column !== key) : [...visibleColumns, key])} />
+                                    {INVENTORY_COLUMNS[key]}
+                                </label>
+                            ))}
+                            <button type="button" onClick={() => saveColumns(DEFAULT_COLUMNS)} className="mt-1 px-2 py-1 text-blue-700 hover:underline">Varsayılana dön</button>
+                        </div>
+                    </details>
                     {hasFilter && <button type="button" onClick={clearAll} className="h-8 px-2 text-[12.5px] text-slate-500 hover:text-slate-800 underline">Temizle</button>}
                 </div>
 
-                <div className="overflow-x-auto">
-                    <table className="w-full border-collapse min-w-[1180px]">
+                <div className="overflow-x-auto" role="region" aria-label="Kontrol envanteri tablosu" tabIndex={0}>
+                    <table className="w-full border-collapse min-w-max">
                         <thead>
                             <tr>
                                 <th className={`${th} w-8 pl-4`}><input type="checkbox" aria-label="Sayfadakileri seç" checked={allSelected} onChange={toggleAll} /></th>
-                                {sortable('controlId', 'Kod')}{sortable('name', 'Kontrol')}
-                                <th className={th}>Direktörlük</th><th className={th}>Sıklık</th><th className={th}>Sahip</th>
-                                <th className={th}>Test uyumu</th>{sortable('lastTestDate', 'Son test')}{sortable('nextPlannedDate', 'Sonraki test')}
-                                <th className={th}>Bulgu</th><th className={th}>Durum</th><th className={`${th} w-16`} />
+                                {sortable('controlId', 'Kontrol Kodu')}{sortable('description', 'Kontrol Tanımı')}
+                                {OPTIONAL_COLUMNS.filter(hasColumn).map(key => key === 'lastTestDate' || key === 'nextPlannedDate'
+                                    ? <Fragment key={key}>{sortable(key, INVENTORY_COLUMNS[key])}</Fragment>
+                                    : <th key={key} className={th}>{INVENTORY_COLUMNS[key]}</th>)}
+                                <th className={`${th} w-16`} />
                             </tr>
                         </thead>
                         <tbody>
                             {loading && Array.from({ length: 5 }).map((_, i) => (
-                                <tr key={i}><td colSpan={12} className="px-4 py-5"><div className="h-4 rounded bg-slate-100 animate-pulse" /></td></tr>
+                                <tr key={i}><td colSpan={columnCount} className="px-4 py-5"><div className="h-4 rounded bg-slate-100 animate-pulse" /></td></tr>
                             ))}
                             {!loading && pageRows.length === 0 && (
-                                <tr><td colSpan={12} className="px-4 py-14 text-center text-sm text-slate-500">
+                                <tr><td colSpan={columnCount} className="px-4 py-14 text-center text-sm text-slate-500">
                                     Bu görünümde kontrol yok.{hasFilter && <> <button type="button" onClick={clearAll} className="underline text-blue-600">Filtreleri temizle</button></>}
                                 </td></tr>
                             )}
@@ -346,19 +460,46 @@ export default function ControlInventoryPage() {
                                     <tr key={c.id} onClick={() => router.push(`/controls/${c.id}`)} className="group cursor-pointer border-b border-slate-100 hover:bg-slate-50/70">
                                         <td className="pl-4 py-3" onClick={e => e.stopPropagation()}><input type="checkbox" aria-label={`${c.controlId} seç`} checked={selectedRows.has(c.id)} onChange={() => toggleRow(c.id)} /></td>
                                         <td className="px-3 py-3 align-top" onClick={e => e.stopPropagation()}><Link href={`/controls/${c.id}`} className="font-mono text-[11.5px] font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded px-1.5 py-0.5 whitespace-nowrap hover:bg-blue-50 hover:text-blue-700">{c.controlId}</Link></td>
-                                        <td className="px-3 py-3 min-w-[240px] max-w-[320px]">
-                                            <Link href={`/controls/${c.id}`} onClick={e => e.stopPropagation()} className="font-semibold text-slate-900 hover:text-blue-700 leading-snug block">{c.name}</Link>
-                                            {c.mehaz && <div className="text-[11.5px] text-slate-500 mt-0.5 truncate">{c.mehaz}</div>}
+                                        <td className="min-w-56 max-w-[30rem] px-3 py-3">
+                                            <Link href={`/controls/${c.id}`} title={c.description || undefined} onClick={e => e.stopPropagation()}
+                                                className="line-clamp-2 font-semibold text-slate-900 hover:text-blue-700">{c.description || '—'}</Link>
                                         </td>
-                                        <td className="px-3 py-3 text-slate-700 min-w-[130px]">{c.directorate || '—'}</td>
-                                        <td className="px-3 py-3"><span className="text-[11.5px] font-medium text-blue-700 bg-blue-50 rounded px-2 py-0.5 whitespace-nowrap">{FREQUENCY_LABELS[c.frequency] ?? c.frequency}</span></td>
-                                        <td className="px-3 py-3">
+                                        {hasColumn('gmy') && <td className="px-3 py-3 whitespace-nowrap">{c.gmy || '—'}</td>}
+                                        {hasColumn('directorate') && <td className="px-3 py-3 min-w-36">{c.directorate || '—'}</td>}
+                                        {(['unit', 'area', 'subArea', 'kind', 'nature', 'method'] as const).filter(hasColumn).map(key => (
+                                            <td key={key} className="px-3 py-3 min-w-28 max-w-56" title={c[key] || undefined}>{c[key] || '—'}</td>
+                                        ))}
+                                        {hasColumn('frequency') && <td className="px-3 py-3 whitespace-nowrap">{c.frequencyLabel || '—'}</td>}
+                                        {hasColumn('technicalDepth') && <td className="px-3 py-3 tabular-nums">{c.technicalDepth ?? '—'}</td>}
+                                        {HOUR_KEYS.filter(hasColumn).map(key => {
+                                            const source = c.hours?.src[key];
+                                            const hours = c.hours?.unit[key];
+                                            const hint = source === 'Varsayılan' ? `${c.parameterYear} parametre setinden hesaplandı` : source;
+                                            return <td key={key} title={hint} className="px-3 py-3 text-right tabular-nums">
+                                                {hours == null || source === 'EKSİK' ? '—' : HOURS_FORMAT.format(hours)}
+                                                {source === 'Varsayılan' && <span className="ml-1.5 text-[11px] text-slate-500">Varsayılan</span>}
+                                            </td>;
+                                        })}
+                                        {hasColumn('mehaz') && <td className="px-3 py-3 min-w-36 max-w-56"><span title={c.mehaz || undefined} className="line-clamp-2">{c.mehaz || '—'}</span></td>}
+                                        {hasColumn('status') && (<td className="px-3 py-3 whitespace-nowrap">
+                                            <span title={`${c.tests.year} plan kapsamına göre`} className="inline-flex items-center gap-1.5 text-[12.5px] text-slate-700">
+                                                <span className={`w-1.5 h-1.5 rounded-full ${c.status === 'ACTIVE' ? 'bg-emerald-500' : 'bg-slate-400'}`} />{c.status === 'ACTIVE' ? 'Aktif' : 'Pasif'}
+                                            </span>
+                                            {eff && <div className={`mt-1 w-fit text-[10.5px] font-semibold border rounded px-1.5 py-0.5 ${eff.cls}`}>{eff.label}</div>}
+                                        </td>)}
+                                        {SUPPLEMENTARY_KEYS.filter(hasColumn).map(key => {
+                                            const value = c.optionalDetails[key];
+                                            return <td key={key} className="min-w-28 max-w-56 px-3 py-3">
+                                                <span title={value || undefined} className="line-clamp-2">{value || '—'}</span>
+                                            </td>;
+                                        })}
+                                        {hasColumn('owner') && (<td className="px-3 py-3">
                                             <div className="flex items-center gap-2 whitespace-nowrap">
                                                 <span className="w-6 h-6 rounded-full bg-indigo-100 text-indigo-700 text-[10px] font-bold flex items-center justify-center">{initials(c.owner.name)}</span>
                                                 <span className="text-slate-800 text-[12.5px]">{c.owner.name}</span>
                                             </div>
-                                        </td>
-                                        <td className="px-3 py-3 min-w-[110px]">
+                                        </td>)}
+                                        {hasColumn('progress') && (<td className="px-3 py-3 min-w-[110px]">
                                             {c.tests.planned > 0 ? (
                                                 <div className="flex items-center gap-2" title={`${c.tests.year}: ${c.tests.completed} tamamlanan / ${c.tests.planned} planlanan`}>
                                                     <div className="h-1.5 w-16 rounded bg-slate-100 overflow-hidden">
@@ -367,9 +508,9 @@ export default function ControlInventoryPage() {
                                                     <span className="text-[11.5px] text-slate-600 tabular-nums">{c.tests.completed}/{c.tests.planned}</span>
                                                 </div>
                                             ) : <span className="text-slate-400 text-[12px]">Planlı test yok</span>}
-                                        </td>
-                                        <td className="px-3 py-3 text-slate-700 whitespace-nowrap">{formatDate(c.lastTestDate)}</td>
-                                        <td className="px-3 py-3 whitespace-nowrap">
+                                        </td>)}
+                                        {hasColumn('lastTestDate') && (<td className="px-3 py-3 text-slate-700 whitespace-nowrap">{formatDate(c.lastTestDate)}</td>)}
+                                        {hasColumn('nextPlannedDate') && (<td className="px-3 py-3 whitespace-nowrap">
                                             {next && nd !== null ? (
                                                 <>
                                                     <div className={`font-semibold ${nd < 0 ? 'text-red-600' : 'text-slate-900'}`}>{formatDate(next)}</div>
@@ -378,18 +519,12 @@ export default function ControlInventoryPage() {
                                                     </div>
                                                 </>
                                             ) : <span className="text-slate-400">—</span>}
-                                        </td>
-                                        <td className="px-3 py-3">
+                                        </td>)}
+                                        {hasColumn('findings') && (<td className="px-3 py-3">
                                             {c.openFindingCount > 0
                                                 ? <span className="text-[11.5px] font-semibold text-orange-700 bg-orange-50 border border-orange-200 rounded-full px-2 py-0.5 whitespace-nowrap">{c.openFindingCount} açık</span>
                                                 : <span className="text-[11.5px] font-medium text-emerald-700 bg-emerald-50 rounded-full px-2 py-0.5">Yok</span>}
-                                        </td>
-                                        <td className="px-3 py-3 whitespace-nowrap">
-                                            <span className="inline-flex items-center gap-1.5 text-[12.5px] text-slate-700">
-                                                <span className={`w-1.5 h-1.5 rounded-full ${c.status === 'ACTIVE' ? 'bg-emerald-500' : 'bg-slate-400'}`} />{c.status === 'ACTIVE' ? 'Aktif' : 'Pasif'}
-                                            </span>
-                                            {eff && <div className={`mt-1 w-fit text-[10.5px] font-semibold border rounded px-1.5 py-0.5 ${eff.cls}`}>{eff.label}</div>}
-                                        </td>
+                                        </td>)}
                                         <td className="px-3 py-3 text-right" onClick={e => e.stopPropagation()}>
                                             <div className="flex items-center justify-end gap-2">
                                                 {c.deletionPending && <span className="text-[11px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5 whitespace-nowrap" title="Yönetici onayı bekleniyor">Silme onayı bekliyor</span>}
@@ -403,9 +538,15 @@ export default function ControlInventoryPage() {
                     </table>
                 </div>
 
-                <div className="flex items-center justify-between px-4 py-3 text-[12.5px] text-slate-500 border-t border-slate-100" data-testid="inventory-pager">
-                    <span>{filtered.length === 0 ? '0 kayıt' : `${(safePage - 1) * PAGE_SIZE + 1}–${Math.min(safePage * PAGE_SIZE, filtered.length)} / ${filtered.length} kayıt`}</span>
-                    <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-[12.5px] text-slate-500 border-t border-slate-100" data-testid="inventory-pager">
+                    <span>{filtered.length === 0 ? '0 kayıt' : `${(safePage - 1) * pageSize + 1}–${Math.min(safePage * pageSize, filtered.length)} / ${filtered.length} kayıt`}</span>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <label className="flex items-center gap-2 mr-2">
+                            Sayfa başına
+                            <select value={pageSize} onChange={e => { setPageSize(Number(e.target.value)); setPage(1); }} className="h-8 rounded-lg border border-slate-200 bg-white px-2">
+                                {PAGE_SIZES.map(size => <option key={size} value={size}>{size}</option>)}
+                            </select>
+                        </label>
                         <button type="button" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)} className="h-8 px-3 rounded-lg border border-slate-200 disabled:opacity-40">Önceki</button>
                         <span>{safePage} / {pageCount}</span>
                         <button type="button" disabled={safePage >= pageCount} onClick={() => setPage(safePage + 1)} className="h-8 px-3 rounded-lg border border-slate-200 disabled:opacity-40">Sonraki</button>
@@ -417,7 +558,7 @@ export default function ControlInventoryPage() {
                 open={scopeModalOpen}
                 onClose={() => setScopeModalOpen(false)}
                 controlIds={Array.from(selectedRows)}
-                onSuccess={() => { setSelectedRows(new Set()); fetchControls(); }}
+                onSuccess={year => { setSelectedRows(new Set()); router.push(`/controls/annual-plan?year=${year}`); }}
             />
             <Modal open={deleteOpen} onClose={() => !deleting && setDeleteOpen(false)} size="md"
                 title={`${selectedRows.size} kontrol için silme talebi`}
@@ -434,11 +575,6 @@ export default function ControlInventoryPage() {
                 <textarea id="control-delete-reason" value={deleteReason} onChange={e => setDeleteReason(e.target.value)} rows={3} maxLength={2000} autoFocus
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
             </Modal>
-            <ImportControlModal
-                isOpen={importModalOpen}
-                onClose={() => setImportModalOpen(false)}
-                onImportSuccess={() => { success('Başarılı', 'Kontroller başarıyla içeri aktarıldı.'); fetchControls(); }}
-            />
         </div>
     );
 }

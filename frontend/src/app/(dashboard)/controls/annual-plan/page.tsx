@@ -5,11 +5,13 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import api, { ApiError } from '@/lib/api';
 import {
-    PageShell, PageHeader, Button, KpiCard, KpiGrid, DataTable, StatusBadge,
+    PageShell, PageHeader, Button, DataTable, StatusBadge,
     LoadingState, EmptyState, ErrorState, Modal,
 } from '@/components/ui';
 import type { ColumnDef } from '@/components/ui';
-import { AnnualPlanStepper, PlanDecisionDialog, PlanDecisionHistory } from '@/components/controls/AnnualPlanLifecycle';
+import { AnnualPlanStepper, PlanDecisionDialog, PlanDecisionHistory, PlanRevisionList } from '@/components/controls/AnnualPlanLifecycle';
+import planningApi from '@/lib/planning-api';
+import { readPlanningYear, rememberPlanningYear } from '@/components/controls/planning/PlanningContext';
 import { PendingApprovalNotice } from '@/components/approvals/PendingApprovalNotice';
 import { AnnualPlanAssignmentDecisions, hasUnresolvedPlanConflicts } from '@/components/controls/AnnualPlanAssignmentDecisions';
 import { PermissionGate } from '@/components/auth';
@@ -22,13 +24,13 @@ import type {
 import {
     BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell,
 } from 'recharts';
-import { computeMonthGroup, MONTH_LABELS_TR } from '@/lib/month-group';
+import { computeMonthGroup, MONTH_LABELS_TR, usesReferenceMonth } from '@/lib/month-group';
 
 // ─── Sabitler ────────────────────────────────────────────────────────────────
 
 const FREQUENCY_LABELS: Record<string, string> = {
     DAILY: 'Günlük', WEEKLY: 'Haftalık', MONTHLY: 'Aylık', QUARTERLY: '3 Aylık',
-    SEMI_ANNUAL: '6 Aylık', ANNUAL: 'Yıllık', AD_HOC: 'Arızi',
+    SEMI_ANNUAL: '6 Aylık', BIMONTHLY: '2 Aylık', FOUR_MONTHLY: '4 Aylık', ANNUAL: 'Yıllık', AD_HOC: 'Arızi',
 };
 const MONTH_LABELS_SHORT = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
 const SCOPE_LABELS: Record<AnnualPlanScope, string> = { MINE: 'İşlerim', UNIT: 'Birimim', ORG: 'Kurum' };
@@ -48,6 +50,8 @@ interface PendingEdit {
     reason?: string;
     assigneeId?: string | null;
     secondControllerId?: string | null;
+    /** BTİK yıla özel planlama değerleri (2026-12): derinlik, süreler, öncelik, planlanan başlangıç/bitiş. */
+    planning?: Record<string, unknown>;
 }
 
 const MONTH_ABBR_TR = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
@@ -59,7 +63,9 @@ function describeSchedule(row: AnnualPlanRow): string {
         case 'MONTHLY': return 'Her ay — otomatik';
         case 'WEEKLY': return 'Her Cuma — otomatik';
         case 'DAILY': return 'Otomatik task üretilmiyor';
+        case 'BIMONTHLY':
         case 'QUARTERLY':
+        case 'FOUR_MONTHLY':
         case 'SEMI_ANNUAL':
         case 'ANNUAL': {
             if (row.effectiveReferenceMonth != null) {
@@ -69,6 +75,8 @@ function describeSchedule(row: AnnualPlanRow): string {
             // referenceMonth hiç seçilmemiş eski/legacy kapsam — takvim-sabit varsayılan.
             if (row.effectiveFrequency === 'QUARTERLY') return 'Çeyrek sonu (Mar, Haz, Eyl, Ara) — varsayılan';
             if (row.effectiveFrequency === 'SEMI_ANNUAL') return 'Yarıyıl sonu (Haz, Ara) — varsayılan';
+            if (row.effectiveFrequency === 'BIMONTHLY') return 'Çift aylar (Şub, Nis, …, Ara) — varsayılan';
+            if (row.effectiveFrequency === 'FOUR_MONTHLY') return 'Dönem sonu (Nis, Ağu, Ara) — varsayılan';
             return 'Yıl sonu (Ara) — varsayılan';
         }
         case 'AD_HOC':
@@ -84,7 +92,11 @@ function describeSchedule(row: AnnualPlanRow): string {
 export default function AnnualPlanPage() {
     return (
         <Suspense fallback={<PageShell><LoadingState message="Yıllık Plan yükleniyor..." /></PageShell>}>
-            <AnnualPlanPageContent />
+            <PermissionGate permission="control:*" fallback={
+                <PageShell><EmptyState title="Yıllık plan için yetkiniz yok" /></PageShell>
+            }>
+                <AnnualPlanPageContent />
+            </PermissionGate>
         </Suspense>
     );
 }
@@ -94,7 +106,7 @@ function AnnualPlanPageContent() {
     const searchParams = useSearchParams();
     const { success: toastSuccess, error: toastError, info: toastInfo } = useToast();
 
-    const [year, setYear] = useState<number>(Number(searchParams.get('year')) || CURRENT_YEAR);
+    const [year, setYear] = useState<number>(readPlanningYear(searchParams));
     const [scope, setScope] = useState<AnnualPlanScope>((searchParams.get('scope') as AnnualPlanScope) || 'ORG');
     const [directorateIds, setDirectorateIds] = useState<string[]>(searchParams.getAll('dir'));
     const [search, setSearch] = useState(searchParams.get('q') || '');
@@ -109,7 +121,15 @@ function AnnualPlanPageContent() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [pendingEdits, setPendingEdits] = useState<Map<string, PendingEdit>>(new Map());
-    const [selectedRows, setSelectedRows] = useState<Set<string>>(new Set());
+    const [selectedControls, setSelectedControls] = useState<Map<string, AnnualPlanRow>>(new Map());
+    const selectedRows = useMemo(() => new Set(selectedControls.keys()), [selectedControls]);
+    const [selectionBusy, setSelectionBusy] = useState(false);
+    const selectionRequestId = useRef(0);
+    const clearSelection = useCallback(() => {
+        ++selectionRequestId.current;
+        setSelectionBusy(false);
+        setSelectedControls(new Map());
+    }, []);
     const [saving, setSaving] = useState(false);
     const [editingRow, setEditingRow] = useState<AnnualPlanRow | null>(null);
     const [assignmentDecisions, setAssignmentDecisions] = useState<AnnualPlanAssignmentDecision[]>([]);
@@ -130,7 +150,7 @@ function AnnualPlanPageContent() {
     // Kapsam tablosu yıl sütunları (kullanıcı kararı 2026-11): kutucuk o yılın kapsamını yerinde
     // değiştirir; sayfa yılı ve grafik yenilenmez. Plan yılı dışındaki yılların işaretlemeleri
     // `scopeEdits`te (`yıl:kontrol`) tutulur ve "Taslağı Kaydet" ile o yılın taslağına yazılır.
-    const [yearWindowStart, setYearWindowStart] = useState(() => Math.min(CURRENT_YEAR, Number(searchParams.get('year')) || CURRENT_YEAR));
+    const [yearWindowStart, setYearWindowStart] = useState(() => Math.min(CURRENT_YEAR, readPlanningYear(searchParams)));
     const windowYears = useMemo(() => [yearWindowStart, yearWindowStart + 1, yearWindowStart + 2], [yearWindowStart]);
     const [matrix, setMatrix] = useState<AnnualPlanScopeMatrix | null>(null);
     const matrixReqId = useRef(0);
@@ -139,7 +159,8 @@ function AnnualPlanPageContent() {
 
     // Aylık İş Yükü grafiği kendi yıl seçicisiyle çalışır (varsayılan: içinde bulunulan yıl);
     // tablo/plan yılı değişiklikleri grafiği yenilemez, yalnız kayıt/uygulama sonrası tazelenir.
-    const [chartYear, setChartYear] = useState(CURRENT_YEAR);
+    const [workloadOpen, setWorkloadOpen] = useState(false);
+    const [chartYear, setChartYear] = useState(year);
     const [chartWorkload, setChartWorkload] = useState<AnnualPlanWorkload | null>(null);
     const [chartLoading, setChartLoading] = useState(false);
     const [chartRefresh, setChartRefresh] = useState(0);
@@ -193,20 +214,21 @@ function AnnualPlanPageContent() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [year, scope, directorateIds, search, frequencyFilter, scopeFilter, missingOnly, changedOnly, page]);
 
+    const workspaceFilters = useMemo(() => ({
+        ...scopeParams,
+        search: search || undefined,
+        frequency: frequencyFilter || undefined,
+        // Yıllık Takvim ve Atamalar: yalnız plan yılının kapsamındaki kontroller.
+        scopeFilter: view === 'assignments' ? 'IN_SCOPE' : (scopeFilter || undefined),
+        missingSchedule: (view === 'assignments' && missingOnly) || undefined,
+        changedInDraft: changedOnly || undefined,
+    }), [scopeParams, search, frequencyFilter, scopeFilter, missingOnly, changedOnly, view]);
+
     const loadWorkspace = useCallback(() => {
         const id = ++reqId.current;
         setLoading(true);
         setError(null);
-        api.getAnnualPlanWorkspace(year, {
-            ...scopeParams,
-            search: search || undefined,
-            frequency: frequencyFilter || undefined,
-            // Yıllık Takvim ve Atamalar: yalnız plan yılının kapsamındaki kontroller.
-            scopeFilter: view === 'assignments' ? 'IN_SCOPE' : (scopeFilter || undefined),
-            missingSchedule: (view === 'assignments' && missingOnly) || undefined,
-            changedInDraft: changedOnly || undefined,
-            page, pageSize: 20,
-        }).then(data => {
+        api.getAnnualPlanWorkspace(year, { ...workspaceFilters, page, pageSize: 20 }).then(data => {
             if (id !== reqId.current) return;
             setWorkspace(data);
         }).catch(err => {
@@ -215,7 +237,7 @@ function AnnualPlanPageContent() {
         }).finally(() => {
             if (id === reqId.current) setLoading(false);
         });
-    }, [year, scopeParams, search, frequencyFilter, scopeFilter, missingOnly, changedOnly, page, view]);
+    }, [year, workspaceFilters, page]);
 
     useEffect(() => { loadWorkspace(); }, [loadWorkspace]);
     const refreshAll = () => { loadWorkspace(); setChartRefresh(k => k + 1); };
@@ -231,10 +253,13 @@ function AnnualPlanPageContent() {
     }, [workspace, windowYears, scopeParams, view]);
     useEffect(() => { loadMatrix(); }, [loadMatrix]);
 
-    // Aylık İş Yükü + Kontrolcü İş Yükü (her zaman açık) — grafik yılına göre.
+    // İş yükü, paneller açıldığında seçilen grafik yılı için yüklenir.
     useEffect(() => {
+        if (!workloadOpen) return;
         const id = ++chartReqId.current;
         setChartLoading(true);
+        setChartWorkload(null);
+        setWorkloadData(null);
         Promise.all([
             api.getAnnualPlanWorkspace(chartYear, { ...scopeParams, page: 1, pageSize: 1 }),
             api.getWorkloadByAssignee(chartYear, scopeParams),
@@ -249,8 +274,13 @@ function AnnualPlanPageContent() {
         }).finally(() => {
             if (id === chartReqId.current) setChartLoading(false);
         });
-    }, [chartYear, scopeParams, chartRefresh]);
-    useEffect(() => { setPage(1); }, [year, scope, directorateIds, search, frequencyFilter, scopeFilter, missingOnly, changedOnly, view]);
+        return () => { ++chartReqId.current; };
+    }, [workloadOpen, chartYear, scopeParams, chartRefresh]);
+    useEffect(() => { rememberPlanningYear(year); }, [year]);
+    useEffect(() => {
+        setPage(1);
+        clearSelection();
+    }, [year, workspaceFilters, clearSelection]);
 
     // Sayfadan ayrılmada kaydedilmemiş değişiklik koruması (Madde 22).
     const unsavedCount = pendingEdits.size + scopeEdits.size;
@@ -330,7 +360,7 @@ function AnnualPlanPageContent() {
         ++previewRequestId.current;
         setWorkspace(null);
         setLoading(true);
-        setSelectedRows(new Set());
+        clearSelection();
         setPreviewOpen(false);
         setPreviewData(null);
         setPreviewContext(null);
@@ -338,6 +368,7 @@ function AnnualPlanPageContent() {
         setBulkAssignRole(null);
         setEditingRow(null);
         setPage(1);
+        setChartYear(targetYear);
         setYear(targetYear);
     };
 
@@ -359,6 +390,7 @@ function AnnualPlanPageContent() {
                 controlDate: edit.controlDate, reason: edit.reason,
                 assigneeId: edit.assigneeId === undefined ? undefined : (edit.assigneeId ?? ''),
                 secondControllerId: edit.secondControllerId === undefined ? undefined : (edit.secondControllerId ?? ''),
+                ...(edit.planning ?? {}),
             }));
             try {
                 await api.saveAnnualPlanDraftItems(year, { expectedRevision: workspace.draftRevision, items }, scopeParams);
@@ -428,11 +460,11 @@ function AnnualPlanPageContent() {
         if (!workspace || workspace.year !== year || loading) return;
         const requestId = ++previewRequestId.current;
         const context = { year, revision: workspace.draftRevision };
-        if (pendingEdits.size > 0) { toastError('Önce kaydedin', 'Önizleme, kaydedilmiş taslağı kullanır. Lütfen önce "Taslağı Kaydet" yapın.'); return; }
+        if (unsavedCount > 0) { toastError('Önce kaydedin', 'Önizleme, kaydedilmiş taslağı kullanır. Lütfen önce "Taslağı Kaydet" yapın.'); return; }
         try {
             const preview = await api.previewAnnualPlanApply(year);
             if (requestId !== previewRequestId.current) return;
-            setAssignmentDecisions([]);
+            setAssignmentDecisions(preview.savedAssignmentDecisions ?? []);
             setPreviewContext(context);
             setPreviewData(preview);
             setPreviewOpen(true);
@@ -471,18 +503,31 @@ function AnnualPlanPageContent() {
     const { user: authUser } = useAuth();
 
     const submitForApproval = async () => {
-        if (!workspace || pendingEdits.size > 0) {
+        if (!workspace || workspace.year !== year || unsavedCount > 0) {
             toastError('Önce kaydedin', 'Planı onaya göndermeden önce taslak değişikliklerini kaydedin.');
             return;
         }
+        if (!previewContext || previewContext.year !== year || previewContext.revision !== workspace.draftRevision) return;
         setTransitioning(true);
         try {
-            await api.submitAnnualPlan(year, workspace.draftRevision, undefined, assignmentDecisions);
+            await api.submitAnnualPlan(previewContext.year, previewContext.revision, undefined, assignmentDecisions);
             toastSuccess('Onaya gönderildi', `${year} Yıllık Planı yönetici onayına gönderildi.`);
             setPreviewOpen(false);
             refreshAll();
         } catch (err) {
             toastError('Gönderilemedi', err instanceof Error ? err.message : 'Plan onaya gönderilemedi.');
+        } finally { setTransitioning(false); }
+    };
+
+    const sendToReview = async () => {
+        if (!workspace || workspace.year !== year || unsavedCount > 0) { toastError('Önce kaydedin', 'İncelemeye göndermeden önce taslak değişikliklerini kaydedin.'); return; }
+        setTransitioning(true);
+        try {
+            await planningApi.planReview(year, workspace.draftRevision);
+            toastSuccess('İncelemeye gönderildi', `${year} planı incelemede; düzenlemeye kapandı. Önizleyip onaya gönderebilir veya değişiklik isteyebilirsiniz.`);
+            refreshAll();
+        } catch (err) {
+            toastError('Gönderilemedi', err instanceof Error ? err.message : 'Plan incelemeye gönderilemedi.');
         } finally { setTransitioning(false); }
     };
 
@@ -512,50 +557,99 @@ function AnnualPlanPageContent() {
         } finally { setTransitioning(false); }
     };
 
-    const bulkAction = async (action: 'ADD' | 'REMOVE') => {
-        if (!workspace || selectedRows.size === 0) return;
-        // Yerel taslağa uygula (kaydetme "Taslağı Kaydet" ile ayrı adım — tutarlılık için).
-        setPendingEdits(prev => {
-            const next = new Map(prev);
-            for (const controlId of selectedRows) {
-                const row = workspace.data.find(r => r.controlId === controlId);
-                if (!row) continue;
-                const current = effectiveRow(row);
-                next.set(controlId, {
-                    inScope: action === 'ADD',
-                    frequency: current.effectiveFrequency,
-                    referenceMonth: current.effectiveReferenceMonth,
-                    selectedMonths: current.effectiveSelectedMonths,
-                    controlDate: current.effectiveControlDate ?? undefined,
-                    assigneeId: current.assigneeId ?? undefined,
-                    secondControllerId: current.secondControllerId ?? undefined,
-                });
-            }
+    const planEditable = !!workspace && workspace.draftStatus !== 'PENDING_APPROVAL' && workspace.draftStatus !== 'APPROVED' && workspace.draftStatus !== 'IN_REVIEW';
+
+    const toggleSelectedRow = (id: string) => {
+        const row = workspace?.data.find(item => item.controlId === id);
+        if (!row) return;
+        setSelectedControls(previous => {
+            const next = new Map(previous);
+            if (next.has(id)) next.delete(id);
+            else next.set(id, row);
             return next;
         });
-        setSelectedRows(new Set());
     };
 
-    /** Toplu kapsama al/çıkar — seçilen yıl için (plan yılı ise takvim/atama ile birlikte). */
-    const bulkScope = (action: 'ADD' | 'REMOVE', y: number) => {
-        if (y === year) { bulkAction(action); return; }
-        const meta = matrix?.years.find(m => m.year === y);
-        if (!meta?.editable) { toastError('Düzenlenemez', `${y} planı onay sürecinde; değişiklik için önce değişiklik istenmeli.`); return; }
-        setScopeEdits(prev => {
-            const next = new Map(prev);
-            for (const controlId of selectedRows) {
-                const cell = matrix?.cells[controlId]?.[y];
-                if (!cell) continue;
-                const key = `${y}:${controlId}`;
-                const target = action === 'ADD';
-                if (target === cell.inScope) next.delete(key); else next.set(key, target);
+    const allMatchingSelected = !!workspace?.totalCount && selectedControls.size === workspace.totalCount;
+    const selectAllMatching = async () => {
+        if (!workspace || loading || selectionBusy) return;
+        if (allMatchingSelected) { clearSelection(); return; }
+        const requestId = ++selectionRequestId.current;
+        setSelectionBusy(true);
+        try {
+            const matching = await api.getAnnualPlanWorkspace(year, { ...workspaceFilters, allMatching: true });
+            if (requestId !== selectionRequestId.current) return;
+            if (matching.draftRevision !== workspace.draftRevision) {
+                clearSelection();
+                loadWorkspace();
+                toastInfo('Plan güncellendi', 'Güncel plan yüklendikten sonra seçimi yeniden yapın.');
+                return;
             }
-            return next;
-        });
-        setSelectedRows(new Set());
+            setSelectedControls(new Map(matching.data.map(row => [row.controlId, row])));
+        } catch (err) {
+            if (requestId === selectionRequestId.current) toastError('Seçim yüklenemedi', err instanceof Error ? err.message : undefined);
+        } finally {
+            if (requestId === selectionRequestId.current) setSelectionBusy(false);
+        }
     };
 
-    const planEditable = !!workspace && workspace.draftStatus !== 'PENDING_APPROVAL' && workspace.draftStatus !== 'APPROVED';
+    /** Toplu kapsam değişikliği yerel taslağa yazılır; sunucuya Taslağı Kaydet ile gönderilir. */
+    const bulkScope = async (action: 'ADD' | 'REMOVE', targetYear: number) => {
+        if (!selectedControls.size || selectionBusy) return;
+        const target = action === 'ADD';
+        if (targetYear === year) {
+            if (!planEditable) return;
+            const visible = new Map(workspace?.data.map(row => [row.controlId, row]));
+            setPendingEdits(previous => {
+                const next = new Map(previous);
+                for (const [id, selected] of selectedControls) {
+                    const row = visible.get(id) ?? selected;
+                    const edit = next.get(id);
+                    if ((edit?.inScope ?? row.inScope) === target) continue;
+                    next.set(id, { ...edit, inScope: target });
+                }
+                return next;
+            });
+            clearSelection();
+            return;
+        }
+
+        const meta = matrix?.years.find(m => m.year === targetYear);
+        if (!meta?.editable) { toastError('Düzenlenemez', `${targetYear} planı onay sürecinde; değişiklik için önce değişiklik istenmeli.`); return; }
+        const requestId = ++selectionRequestId.current;
+        setSelectionBusy(true);
+        try {
+            const ids = [...selectedRows];
+            const cells = new Map<string, boolean>();
+            for (let offset = 0; offset < ids.length; offset += 100) {
+                const response = await api.getAnnualPlanScopeMatrix([targetYear], ids.slice(offset, offset + 100), scopeParams);
+                if (requestId !== selectionRequestId.current) return;
+                const current = response.years.find(entry => entry.year === targetYear);
+                if (!current?.editable || current.draftRevision !== meta.draftRevision) {
+                    loadMatrix();
+                    throw new Error(`${targetYear} planı değişti. Plan güncellendikten sonra yeniden deneyin.`);
+                }
+                for (const [id, byYear] of Object.entries(response.cells)) {
+                    if (byYear[targetYear]) cells.set(id, byYear[targetYear].inScope);
+                }
+            }
+            if (cells.size !== ids.length) throw new Error('Seçilen kontroller değişti. Listeyi yenileyip tekrar deneyin.');
+            setScopeEdits(previous => {
+                const next = new Map(previous);
+                for (const [id, inScope] of cells) {
+                    const key = `${targetYear}:${id}`;
+                    if (target === inScope) next.delete(key); else next.set(key, target);
+                }
+                return next;
+            });
+            clearSelection();
+        } catch (err) {
+            if (requestId === selectionRequestId.current) toastError('Kapsam güncellenemedi', err instanceof Error ? err.message : undefined);
+        } finally {
+            if (requestId === selectionRequestId.current) setSelectionBusy(false);
+        }
+    };
+
     const cellState = (row: AnnualPlanRow, y: number) => {
         if (y === year) {
             return { inScope: effectiveRow(row).inScope, unsaved: pendingEdits.has(row.controlId), pendingAction: row.pendingAction === 'MODIFY' ? 'NONE' : row.pendingAction, editable: planEditable, loaded: true };
@@ -601,7 +695,7 @@ function AnnualPlanPageContent() {
         } catch (err) {
             if (err instanceof ApiError && err.status === 409) {
                 toastError('Çakışma', 'Taslak başka bir kullanıcı tarafından güncellendi. Sayfa yenileniyor.');
-                setSelectedRows(new Set());
+                clearSelection();
                 refreshAll();
             } else {
                 toastError('Hata', err instanceof Error ? err.message : 'Toplu atama başarısız.');
@@ -750,20 +844,24 @@ function AnnualPlanPageContent() {
         },
     ], [year, controllerOptions, controllerOptionsLoading, pendingEdits, planEditable]);
 
+    const totalPages = workspace ? Math.max(1, Math.ceil(workspace.totalCount / workspace.pageSize)) : 1;
+    const previewLabel = workspace?.draftStatus === 'APPROVED' ? 'Görev Önizlemesini Aç'
+        : workspace?.draftStatus === 'PENDING_APPROVAL' ? 'Planı İncele' : 'Planı Önizle';
+
     return (
         <PageShell>
             <PageHeader
-                title="Yıllık Plan"
-                description="Kontrolleri yıl bazında planlayın, iş yükünü canlı görün, taslağı önizleyip uygulayın"
+                title="Yıllık BT İç Kontrol Planı"
+                description="Yıl kapsamını, test takvimini ve kontrolcü atamalarını hazırlayın."
                 breadcrumbs={[{ label: 'Kontrol Yönetimi', href: '/controls' }, { label: 'Yıllık Plan' }]}
                 actions={
-                    <div className="flex items-center gap-2">
-                        <Button size="sm" variant="outline" onClick={() => setCopyModalOpen(true)}>Önceki Yıldan Kopyala</Button>
-                        <Button size="sm" variant="outline" onClick={discardChanges} disabled={!workspace || (workspace.draftRevision === 0 && pendingEdits.size === 0)}>Değişiklikleri Geri Al</Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <Button size="sm" variant="outline" disabled={!planEditable || loading} onClick={() => setCopyModalOpen(true)}>Önceki Yıldan Kopyala</Button>
+                        <Button size="sm" variant="outline" onClick={discardChanges} disabled={!planEditable || (!workspace?.changedCount && unsavedCount === 0)}>Değişiklikleri Geri Al</Button>
                         <Button size="sm" variant="outline" onClick={saveDraft} disabled={unsavedCount === 0 || saving}>
                             {saving ? 'Kaydediliyor...' : `Taslağı Kaydet${unsavedCount > 0 ? ` (${unsavedCount})` : ''}`}
                         </Button>
-                        <Button size="sm" variant="primary" onClick={openPreview} disabled={loading || !workspace || workspace.year !== year}>Önizle</Button>
+                        <Button size="sm" variant="primary" onClick={openPreview} disabled={loading || !workspace || workspace.year !== year || unsavedCount > 0 || !workspace.changedCount}>{previewLabel}</Button>
                     </div>
                 }
             />
@@ -780,7 +878,7 @@ function AnnualPlanPageContent() {
                     <>
                         <StatusBadge variant={workspace.draftStatus === 'APPLIED' && workspace.changedCount === 0 ? 'success' : workspace.draftStatus === 'PENDING_APPROVAL' || workspace.draftStatus === 'APPROVED' ? 'info' : workspace.changedCount > 0 || pendingEdits.size > 0 ? 'warning' : 'neutral'}>
                             {/* Onay bekleyen/onaylı planda değişiklik sayısı plandaki kapsam farkıdır, kaydedilmemiş düzenleme değil — durum adı gösterilir. */}
-                            {pendingEdits.size > 0 || (workspace.changedCount > 0 && !['PENDING_APPROVAL', 'APPROVED'].includes(workspace.draftStatus)) ? 'Değişiklik Var' : ({ OPEN: 'Taslak', PENDING_APPROVAL: 'Onay Bekliyor', CHANGES_REQUESTED: 'Değişiklik İstendi', APPROVED: 'Onaylandı', APPLIED: 'Uygulandı' } as Record<string, string>)[workspace.draftStatus]}
+                            {unsavedCount > 0 || (workspace.changedCount > 0 && ['OPEN', 'CHANGES_REQUESTED'].includes(workspace.draftStatus)) ? 'Değişiklik Var' : ({ OPEN: workspace.draftLastAppliedAt ? 'Revize Ediliyor' : 'Taslak', IN_REVIEW: 'İncelemede', PENDING_APPROVAL: 'Onay Bekliyor', CHANGES_REQUESTED: 'Değişiklik İstendi', APPROVED: 'Onaylandı', APPLIED: 'Uygulandı' } as Record<string, string>)[workspace.draftStatus]}
                         </StatusBadge>
                         <span className="text-xs text-slate-400">
                             Son güncelleme: {new Date(workspace.draftUpdatedAt).toLocaleString('tr-TR')}
@@ -802,6 +900,13 @@ function AnnualPlanPageContent() {
                         {workspace.draftStatus === 'APPROVED' && (
                             <Button size="sm" variant="outline" onClick={() => setDecisionMode('reopen')} disabled={transitioning}>Onayı Geri Aç</Button>
                         )}
+                        {['OPEN', 'CHANGES_REQUESTED'].includes(workspace.draftStatus) && workspace.changedCount > 0 && unsavedCount === 0 && (
+                            <Button size="sm" variant="outline" onClick={sendToReview} disabled={transitioning} data-testid="send-to-review">İncelemeye Gönder</Button>
+                        )}
+                        {workspace.draftStatus === 'IN_REVIEW' && (
+                            <Button size="sm" variant="outline" onClick={() => setDecisionMode('request-changes')} disabled={transitioning}>Değişiklik İste</Button>
+                        )}
+                        <Link href={`/controls/planning?year=${year}`} className="text-sm text-blue-600 hover:underline">İş yükü ve kapasite analizi →</Link>
                     </div>
                 )}
 
@@ -819,7 +924,22 @@ function AnnualPlanPageContent() {
 
             {workspace && (
                 <div className="mb-5 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-slate-200 bg-white px-4 py-3">
-                    <AnnualPlanStepper status={workspace.draftStatus} />
+                    <div className="space-y-2">
+                        <AnnualPlanStepper status={workspace.draftStatus} />
+                        <p className="text-xs text-slate-600">
+                            {workspace.draftStatus === 'APPROVED' ? 'Onaylanan planı uygulayarak dönem kontrollerini ve test görevlerini oluşturun.'
+                                : workspace.draftStatus === 'APPLIED' ? 'Oluşturulan görevleri Kontrol Testleri ekranından takip edin.'
+                                : workspace.draftStatus === 'PENDING_APPROVAL' ? 'Yetkili başka bir yönetici planı ve o yılın parametrelerini onaylar.'
+                                : 'Yıl kapsamını seçin, takvimi ve kontrolcüleri tamamlayın, taslağı kaydedip önizleme üzerinden onaya gönderin.'}
+                        </p>
+                    </div>
+                    <Link href={`/controls/planning/parameters?year=${year}`} className="text-xs font-medium text-blue-700 hover:underline">Yıl parametreleri</Link>
+                    {workspace.draftStatus === 'APPLIED' && <>
+                        <Link href={`/controls/agenda?year=${year}`} className="text-xs font-medium text-blue-700 hover:underline">Dönem Kontrolleri</Link>
+                        <PermissionGate permission="control:test">
+                            <Link href={`/controls/testing?year=${year}`} className="text-xs font-medium text-blue-700 hover:underline">Kontrol Testleri</Link>
+                        </PermissionGate>
+                    </>}
                     {workspace.decisionNote && (workspace.draftStatus === 'CHANGES_REQUESTED' || workspace.draftStatus === 'APPROVED' || workspace.draftStatus === 'PENDING_APPROVAL') && (
                         <p className="text-xs text-slate-600"><span className="font-semibold">Son karar notu:</span> {workspace.decisionNote}</p>
                     )}
@@ -837,76 +957,81 @@ function AnnualPlanPageContent() {
                 </div>
             )}
             {workspace && <PlanDecisionHistory year={year} refreshKey={`${workspace.draftStatus}:${workspace.draftRevision}:${workspace.draftLastAppliedAt ?? ''}`} />}
+            {workspace && <PlanRevisionList year={year} refreshKey={`${workspace.draftStatus}:${workspace.draftRevision}`} />}
             <PlanDecisionDialog
                 mode={decisionMode} busy={transitioning} onCancel={() => setDecisionMode(null)} isSubmitter={workspace?.submittedById === authUser?.id}
                 onSubmit={(note) => (decisionMode === 'approve' ? approvePlan(note) : requestChanges(note))}
             />
 
-            {/* Aylık İş Yükü — kendi yıl seçicisiyle; tablo ve plan yılı değişikliklerinde yenilenmez. */}
-            <section className="bg-white rounded-xl border border-slate-200 p-5 mb-6 space-y-4" aria-labelledby="workload-title" data-testid="workload-section">
-                <div className="flex flex-wrap items-center gap-3">
-                    <h3 id="workload-title" className="text-sm font-semibold text-slate-700">Aylık İş Yükü — {chartYear}</h3>
-                    <div role="group" aria-label="İş yükü yılı" className="flex items-center rounded-lg border border-slate-200 overflow-hidden">
-                        {YEAR_OPTIONS.map(y => (
-                            <button key={y} type="button" onClick={() => setChartYear(y)} aria-pressed={chartYear === y}
-                                className={`px-3 py-1 text-xs font-semibold ${chartYear === y ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>
-                                {y}
-                            </button>
-                        ))}
-                    </div>
-                    <span className="text-xs text-slate-400">Yetkili kapsamın tamamı, kaydedilmiş taslağa göre; tablo filtrelerinden ve plan yılından bağımsız.</span>
+            <section className="mb-4 overflow-hidden rounded-xl border border-slate-200 bg-white" aria-labelledby="workload-title" data-testid="workload-section">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
+                    <h2 id="workload-title" className="text-sm font-semibold text-slate-800">İş Yükü Analizi</h2>
+                    <Button size="sm" variant="outline" onClick={() => setWorkloadOpen(open => !open)}
+                        aria-expanded={workloadOpen} aria-controls="annual-plan-workload">
+                        {workloadOpen ? 'İş yükünü gizle' : 'İş yükünü göster'}
+                    </Button>
                 </div>
-                {chartLoading && !chartWorkload ? (
-                    <LoadingState message="Yükleniyor..." />
-                ) : !chartWorkload ? (
-                    <p className="text-sm text-slate-500">İş yükü yüklenemedi.</p>
-                ) : (
-                    <>
-                        <KpiGrid columns={5}>
-                            <KpiCard title="Kapsamdaki Kontrol" value={chartWorkload.controlCount} variant="primary" />
-                            <KpiCard title="Toplam Task" value={chartWorkload.totalTasks} variant="default" subtitle="AD_HOC ve günlük hariç" />
-                            <KpiCard
-                                title="Sıklık Kırılımı"
-                                value={Object.keys(chartWorkload.byFrequency).length}
-                                variant="info"
-                                subtitle={
-                                    <span className="flex flex-col gap-0.5 mt-0.5">
-                                        {Object.entries(chartWorkload.byFrequency).map(([f, c]) => (
-                                            <span key={f}>{FREQUENCY_LABELS[f] || f}: <b>{c}</b></span>
-                                        ))}
-                                    </span>
-                                }
-                            />
-                            <KpiCard title="Arızi (İhtiyaç Halinde)" value={chartWorkload.adHocCount} variant="violet" subtitle={chartWorkload.missingScheduleCount > 0 ? `${chartWorkload.missingScheduleCount} takvimsiz` : undefined} />
-                            <KpiCard title="En Yoğun Ay" value={chartWorkload.peakMonths.length > 0 ? chartWorkload.peakMonths.map(m => MONTH_LABELS_SHORT[m]).join(', ') : '—'} variant="warning" subtitle={chartWorkload.peakCount > 0 ? `${chartWorkload.peakCount} task` : undefined} />
-                        </KpiGrid>
-                        <div className="h-56">
+                <div id="annual-plan-workload" hidden={!workloadOpen}>
+                    {workloadOpen && (
+                        <div className="space-y-3 border-t border-slate-100 p-3">
+                            <div className="flex flex-wrap items-center gap-3">
+                                <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+                                    İş yükü yılı
+                                    <select value={chartYear} onChange={e => setChartYear(Number(e.target.value))} className={inputCls}>
+                                        {[...new Set([...YEAR_OPTIONS, year, chartYear])].sort().map(y => <option key={y} value={y}>{y}</option>)}
+                                    </select>
+                                </label>
+                                <span className="text-xs text-slate-500">Kaydedilmiş taslak · Seçili yetki kapsamı</span>
+                            </div>
+                            {chartLoading ? <LoadingState message="İş yükü yükleniyor..." /> : chartWorkload ? (
+                                <div className="grid min-w-0 gap-3 xl:grid-cols-2">
+                                    <div className="min-w-0 rounded-lg border border-slate-200 p-3">
+                                        <h3 className="mb-2 text-sm font-semibold text-slate-800">Aylık İş Yükü Grafiği</h3>
+                                        <div className="mb-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600">
+                                            <span><b>{chartWorkload.controlCount}</b> kontrol</span>
+                                            <span><b>{chartWorkload.totalTasks}</b> planlanan görev</span>
+                                            <span><b>{chartWorkload.adHocCount}</b> arızi</span>
+                                            {chartWorkload.missingScheduleCount > 0 && <span><b>{chartWorkload.missingScheduleCount}</b> takvimsiz</span>}
+                                        </div>
+                        <div className="h-36 min-w-0">
                             <ResponsiveContainer width="100%" height="100%">
                                 <BarChart data={chartWorkload.byMonth.map((count, i) => ({ month: MONTH_LABELS_SHORT[i], count, idx: i }))}>
                                     <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
-                                    <XAxis dataKey="month" tick={{ fontSize: 12, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                                    <YAxis tick={{ fontSize: 12, fill: '#64748b' }} axisLine={false} tickLine={false} allowDecimals={false} />
+                                    <XAxis dataKey="month" tick={{ fontSize: 10, fill: '#64748b' }} axisLine={false} tickLine={false} />
+                                    <YAxis width={34} tick={{ fontSize: 10, fill: '#64748b' }} axisLine={false} tickLine={false} allowDecimals={false} />
                                     <Tooltip contentStyle={{ borderRadius: 8, border: 'none', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)' }} />
-                                    <Bar dataKey="count" name="Task" radius={[4, 4, 0, 0]}>
+                                    <Bar dataKey="count" name="Görev" radius={[4, 4, 0, 0]}>
                                         {chartWorkload.byMonth.map((_, i) => <Cell key={i} fill={chartWorkload.peakMonths.includes(i) ? '#2563eb' : '#93c5fd'} />)}
                                     </Bar>
                                 </BarChart>
                             </ResponsiveContainer>
                         </div>
-                    </>
-                )}
-                <div>
-                    <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Kontrolcü İş Yükü — {chartYear}</h4>
-                    <WorkloadPanel data={workloadData} loading={chartLoading} />
+                                        <details className="mt-2 text-xs text-slate-600">
+                                            <summary className="cursor-pointer font-medium">Sıklık dağılımı</summary>
+                                            <div className="mt-1 flex flex-wrap gap-2">
+                                                {Object.entries(chartWorkload.byFrequency).map(([frequency, count]) => (
+                                                    <span key={frequency}>{FREQUENCY_LABELS[frequency] ?? frequency} <b>{count}</b></span>
+                                                ))}
+                                            </div>
+                                        </details>
+                                    </div>
+                                    <div className="min-w-0 rounded-lg border border-slate-200 p-3">
+                                        <h3 className="mb-2 text-sm font-semibold text-slate-800">Kontrolcü İş Yükü Planı</h3>
+                                        <WorkloadPanel data={workloadData} />
+                                    </div>
+                                </div>
+                            ) : <p role="status" className="text-sm text-slate-600">İş yükü yüklenemedi. <button type="button" onClick={() => setChartRefresh(key => key + 1)} className="font-medium text-blue-700 underline">Tekrar dene</button></p>}
+                        </div>
+                    )}
                 </div>
             </section>
 
             {/* Görünüm sekmesi — aynı taslak, iki çalışma görünümü (madde 4) */}
             <div className="flex items-center rounded-lg border border-slate-200 overflow-hidden mb-5 w-fit">
-                <button onClick={() => { setView('schedule'); setSelectedRows(new Set()); }} className={`px-4 py-2 text-sm font-semibold ${view === 'schedule' ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>
+                <button onClick={() => { setView('schedule'); clearSelection(); }} className={`px-4 py-2 text-sm font-semibold ${view === 'schedule' ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>
                     Kapsam
                 </button>
-                <button onClick={() => { setView('assignments'); setSelectedRows(new Set()); }} className={`px-4 py-2 text-sm font-semibold ${view === 'assignments' ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>
+                <button onClick={() => { setView('assignments'); clearSelection(); }} className={`px-4 py-2 text-sm font-semibold ${view === 'assignments' ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>
                     Yıllık Takvim ve Atamalar — {year}
                 </button>
             </div>
@@ -922,7 +1047,7 @@ function AnnualPlanPageContent() {
                         <>
                             {/* Filtreler */}
                             <div className="flex flex-wrap items-center gap-2 mb-3">
-                                <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Kod veya tanım ara..." className={`${inputCls} w-56`} />
+                                <input value={search} onChange={(e) => setSearch(e.target.value.slice(0, 200))} maxLength={200} placeholder="Kod veya tanım ara..." className={`${inputCls} w-56`} />
                                 <select value={frequencyFilter} onChange={(e) => setFrequencyFilter(e.target.value)} className={inputCls}>
                                     <option value="">Tüm sıklıklar</option>
                                     {Object.entries(FREQUENCY_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -942,9 +1067,9 @@ function AnnualPlanPageContent() {
                                         <select aria-label="Toplu işlem yılı" value={bulkYear ?? year} onChange={(e) => setBulkYear(Number(e.target.value))} className={`${inputCls} py-1`}>
                                             {windowYears.map(y => <option key={y} value={y}>{y}{y === year ? ' (plan yılı)' : ''}</option>)}
                                         </select>
-                                        <Button size="sm" variant="outline" onClick={() => bulkScope('ADD', bulkYear ?? year)}>Kapsama Al</Button>
-                                        <Button size="sm" variant="outline" onClick={() => bulkScope('REMOVE', bulkYear ?? year)}>Kapsamdan Çıkar</Button>
-                                        <Button size="sm" variant="ghost" onClick={() => setSelectedRows(new Set())}>Temizle</Button>
+                                        <Button size="sm" variant="outline" disabled={selectionBusy} onClick={() => bulkScope('ADD', bulkYear ?? year)}>Kapsama Al</Button>
+                                        <Button size="sm" variant="outline" disabled={selectionBusy} onClick={() => bulkScope('REMOVE', bulkYear ?? year)}>Kapsamdan Çıkar</Button>
+                                        <Button size="sm" variant="ghost" onClick={clearSelection}>Temizle</Button>
                                     </div>
                                 )}
                             </div>
@@ -972,20 +1097,15 @@ function AnnualPlanPageContent() {
                                         rowKey={(r) => r.controlId}
                                         showCheckbox
                                         selectedRows={selectedRows}
-                                        onRowSelect={(id) => setSelectedRows(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; })}
-                                        onSelectAll={() => setSelectedRows(prev => prev.size === rows.length ? new Set() : new Set(rows.map(r => r.controlId)))}
+                                        onRowSelect={toggleSelectedRow}
+                                        onSelectAll={selectAllMatching}
+                                        allRowsSelected={allMatchingSelected}
+                                        selectAllLabel="Filtreye uyan tüm kontrolleri seç"
+                                        selectionBusy={selectionBusy}
                                         loading={loading}
                                         storageKey="annual-plan-table"
                                         onRefresh={loadWorkspace}
                                     />
-                                    <div className="flex items-center justify-between px-1 pt-3 text-sm text-slate-500">
-                                        <span>{rows.length} / {workspace.totalCount} kayıt (bu sayfa) — Bu sayfadakiler otomatik seçili değildir</span>
-                                        <div className="flex items-center gap-2">
-                                            <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage(p => Math.max(1, p - 1))}>Önceki</Button>
-                                            <span>{page} / {Math.max(1, Math.ceil(workspace.totalCount / workspace.pageSize))}</span>
-                                            <Button size="sm" variant="outline" disabled={page >= Math.ceil(workspace.totalCount / workspace.pageSize)} onClick={() => setPage(p => p + 1)}>Sonraki</Button>
-                                        </div>
-                                    </div>
                                 </>
                             )}
                         </>
@@ -999,7 +1119,7 @@ function AnnualPlanPageContent() {
                                 </div>
                             )}
                             <div className="flex flex-wrap items-center gap-2 mb-3">
-                                <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Kod veya tanım ara..." className={`${inputCls} w-56`} />
+                                <input value={search} onChange={(e) => setSearch(e.target.value.slice(0, 200))} maxLength={200} placeholder="Kod veya tanım ara..." className={`${inputCls} w-56`} />
                                 <select value={frequencyFilter} onChange={(e) => setFrequencyFilter(e.target.value)} className={inputCls}>
                                     <option value="">Tüm sıklıklar</option>
                                     {Object.entries(FREQUENCY_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -1014,7 +1134,7 @@ function AnnualPlanPageContent() {
                                         <span className="text-xs font-semibold text-blue-700">{selectedRows.size} seçili</span>
                                         <Button size="sm" variant="outline" onClick={() => setBulkAssignRole('assigneeId')}>Kontrolcü Ata</Button>
                                         <Button size="sm" variant="outline" onClick={() => setBulkAssignRole('secondControllerId')}>İkinci Kontrolcü Ata</Button>
-                                        <Button size="sm" variant="ghost" onClick={() => setSelectedRows(new Set())}>Temizle</Button>
+                                        <Button size="sm" variant="ghost" onClick={clearSelection}>Temizle</Button>
                                     </div>
                                 )}
                             </div>
@@ -1035,14 +1155,27 @@ function AnnualPlanPageContent() {
                                     rowKey={(r) => r.controlId}
                                     showCheckbox
                                     selectedRows={selectedRows}
-                                    onRowSelect={(id) => setSelectedRows(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; })}
-                                    onSelectAll={() => setSelectedRows(prev => prev.size === assignmentRows.length ? new Set() : new Set(assignmentRows.map(r => r.controlId)))}
+                                    onRowSelect={toggleSelectedRow}
+                                    onSelectAll={selectAllMatching}
+                                        allRowsSelected={allMatchingSelected}
+                                        selectAllLabel="Filtreye uyan tüm kontrolleri seç"
+                                        selectionBusy={selectionBusy}
                                     loading={loading}
                                     storageKey="annual-plan-assignments-table"
                                     onRefresh={loadWorkspace}
                                 />
                             )}
                         </>
+                    )}
+                    {workspace.totalCount > 0 && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-3 text-sm text-slate-600">
+                            <span>{workspace.data.length} / {workspace.totalCount} kayıt</span>
+                            <div className="flex items-center gap-2">
+                                <Button size="sm" variant="outline" disabled={loading || page <= 1} onClick={() => setPage(p => p - 1)}>Önceki</Button>
+                                <span>{page} / {totalPages}</span>
+                                <Button size="sm" variant="outline" disabled={loading || page >= totalPages} onClick={() => setPage(p => p + 1)}>Sonraki</Button>
+                            </div>
+                        </div>
                     )}
                 </>
             ) : null}
@@ -1067,6 +1200,7 @@ function AnnualPlanPageContent() {
                                 reason: patch.reason,
                                 assigneeId: current.assigneeId ?? undefined,
                                 secondControllerId: current.secondControllerId ?? undefined,
+                                planning: { ...(prev.get(editingRow.controlId)?.planning ?? {}), ...(patch.planning ?? {}) },
                             });
                             return next;
                         });
@@ -1128,7 +1262,7 @@ function AnnualPlanPageContent() {
                             </div>
                         )}
                         <PermissionGate permission="control:*">
-                            <AnnualPlanAssignmentDecisions preview={previewData} decisions={assignmentDecisions} onChange={setAssignmentDecisions} disabled={applying} />
+                            <AnnualPlanAssignmentDecisions preview={previewData} decisions={assignmentDecisions} onChange={setAssignmentDecisions} disabled={applying || workspace?.draftStatus === 'PENDING_APPROVAL'} />
                         </PermissionGate>
                         {previewData.assignmentBlocked.length > 0 && (
                             <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
@@ -1177,13 +1311,13 @@ function AnnualPlanPageContent() {
                             <PermissionGate permission="control:*">
                                 {workspace?.draftStatus === 'APPROVED' ? (
                                     <Button variant="primary" onClick={applyPlan} disabled={applying || hasUnresolvedPlanConflicts(previewData, assignmentDecisions)}>
-                                        {applying ? 'Uygulanıyor...' : hasUnresolvedPlanConflicts(previewData, assignmentDecisions) ? 'Eksikleri ve görev kararlarını tamamlayın' : 'Onaylanmış Planı Uygula'}
+                                        {applying ? 'Uygulanıyor...' : hasUnresolvedPlanConflicts(previewData, assignmentDecisions) ? 'Eksikleri ve görev kararlarını tamamlayın' : 'Planı Uygula ve Görevleri Oluştur'}
                                     </Button>
-                                ) : (
+                                ) : workspace && ['OPEN', 'CHANGES_REQUESTED', 'IN_REVIEW', 'APPLIED'].includes(workspace.draftStatus) ? (
                                     <Button variant="primary" onClick={submitForApproval} disabled={transitioning || hasUnresolvedPlanConflicts(previewData, assignmentDecisions)}>
                                         {transitioning ? 'Gönderiliyor...' : hasUnresolvedPlanConflicts(previewData, assignmentDecisions) ? 'Eksikleri tamamlayın' : 'Onaya Gönder'}
                                     </Button>
-                                )}
+                                ) : null}
                             </PermissionGate>
                         </div>
                     </div>
@@ -1195,24 +1329,21 @@ function AnnualPlanPageContent() {
 
 // ─── Kontrolcü İş Yükü — madde 12: kontrol sayısı ≠ task sayısı, birinci+
 // ikinci kontrolcü nedeniyle toplam task sayısı ikiye katlanmaz (ayrı sütun). ──
-function WorkloadPanel({ data, loading }: { data: WorkloadByAssignee | null; loading: boolean }) {
-    if (loading && !data) {
-        return <div className="bg-white rounded-xl border border-slate-200 p-5 mb-4 text-sm text-slate-400">Yükleniyor...</div>;
-    }
+function WorkloadPanel({ data }: { data: WorkloadByAssignee | null }) {
     if (!data) return null;
 
     return (
-        <div className="bg-white rounded-xl border border-slate-200 p-5 mb-4 space-y-4">
-            <div className="flex items-center gap-4">
+        <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
                 <StatusBadge variant={data.unassignedControlCount > 0 ? 'warning' : 'success'} size="sm">
                     {data.unassignedControlCount} atanmamış kontrol
                 </StatusBadge>
                 <StatusBadge variant={data.unassignedTaskCount > 0 ? 'warning' : 'success'} size="sm">
-                    {data.unassignedTaskCount} atanmamış task
+                    {data.unassignedTaskCount} atanmamış görev
                 </StatusBadge>
-                <span className="text-xs text-slate-400">Task sayısı gerçek iş yükü saati değildir — yalnızca planlanan kayıt sayısıdır.</span>
+
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid max-h-48 grid-cols-1 gap-3 overflow-auto sm:grid-cols-2">
                 <div>
                     <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Atanan Kontrolcü Başına</h4>
                     {data.byAssignee.length === 0 ? (
@@ -1221,7 +1352,7 @@ function WorkloadPanel({ data, loading }: { data: WorkloadByAssignee | null; loa
                         <table className="w-full text-sm">
                             <thead><tr className="text-left text-xs text-slate-400"><th className="font-medium pb-1">Kontrolcü</th><th className="font-medium pb-1 text-right">Kontrol</th><th className="font-medium pb-1 text-right">Task</th></tr></thead>
                             <tbody>
-                                {data.byAssignee.sort((a, b) => b.taskCount - a.taskCount).map(a => (
+                                {[...data.byAssignee].sort((a, b) => b.taskCount - a.taskCount).map(a => (
                                     <tr key={a.userId} className="border-t border-slate-50">
                                         <td className="py-1 text-slate-700">{a.name}</td>
                                         <td className="py-1 text-right text-slate-600">{a.controlCount}</td>
@@ -1240,7 +1371,7 @@ function WorkloadPanel({ data, loading }: { data: WorkloadByAssignee | null; loa
                         <table className="w-full text-sm">
                             <thead><tr className="text-left text-xs text-slate-400"><th className="font-medium pb-1">Kontrolcü</th><th className="font-medium pb-1 text-right">İnceleme</th></tr></thead>
                             <tbody>
-                                {data.bySecondController.sort((a, b) => b.reviewCount - a.reviewCount).map(a => (
+                                {[...data.bySecondController].sort((a, b) => b.reviewCount - a.reviewCount).map(a => (
                                     <tr key={a.userId} className="border-t border-slate-50">
                                         <td className="py-1 text-slate-700">{a.name}</td>
                                         <td className="py-1 text-right font-semibold text-slate-700">{a.reviewCount}</td>
@@ -1367,14 +1498,25 @@ function ScheduleEditModal({ year, row, applied, onClose, onSave }: {
     /** Kontrol bu yılın kapsamında UYGULANMIŞ mı (testleri üretilmiş). Yeni planlanan yılda gerekçe istenmez. */
     applied: boolean;
     onClose: () => void;
-    onSave: (patch: { frequency?: string; referenceMonth?: number | null; selectedMonths?: string[]; controlDate?: string; reason?: string }) => void;
+    onSave: (patch: { frequency?: string; referenceMonth?: number | null; selectedMonths?: string[]; controlDate?: string; reason?: string; planning?: Record<string, unknown> }) => void;
 }) {
     const [frequency, setFrequency] = useState(row.effectiveFrequency);
+    // BTİK yıla özel planlama değerleri — boş = kontrol envanterindeki varsayılan
+    const [plan, setPlan] = useState<Record<string, string>>({});
+    const planBody = () => {
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(plan)) {
+            if (v === '') continue;
+            out[k] = ['technicalDepth', 'prepHours', 'execHours', 'evalHours', 'secondReviewHours'].includes(k) ? Number(String(v).replace(',', '.'))
+                : k === 'secondReviewRequired' ? v === '1' : k === 'plannedStartDate' || k === 'plannedEndDate' ? new Date(`${v}T00:00:00.000Z`).toISOString() : v;
+        }
+        return out;
+    };
     const [referenceMonth, setReferenceMonth] = useState<number | null>(row.effectiveReferenceMonth);
     const [controlDate, setControlDate] = useState(row.effectiveControlDate ? row.effectiveControlDate.slice(0, 10) : '');
     const [reason, setReason] = useState('');
     const isAdHoc = frequency === 'AD_HOC';
-    const usesMonthPicker = frequency === 'QUARTERLY' || frequency === 'SEMI_ANNUAL' || frequency === 'ANNUAL';
+    const usesMonthPicker = usesReferenceMonth(frequency);
     const frequencyChanged = frequency !== row.effectiveFrequency;
     const referenceMonthChanged = usesMonthPicker && referenceMonth !== row.effectiveReferenceMonth;
     // Gerekçe yalnız uygulanmış bir yılın takvimi değişirken istenir (testler yeniden üretilir).
@@ -1438,7 +1580,7 @@ function ScheduleEditModal({ year, row, applied, onClose, onSave }: {
                                 {referenceMonth == null ? 'Referans ay seçilmedi' : `Otomatik seçilen aylar: ${selectedGroup.map(m => MONTH_LABELS_TR[m - 1]).join(', ')}`}
                             </p>
                             <p className="text-xs text-slate-400">
-                                Oluşacak uygulama sayısı: <b>{taskCount}</b> · Hedef tarih kuralı: her ayın son iş günü (hafta sonuysa bir önceki iş günü — resmî tatil takvimi yok).
+                                Oluşacak uygulama sayısı: <b>{taskCount}</b> · Hedef tarih kuralı: her ayın son iş günü (hafta sonu veya resmî tatilse bir önceki iş günü — tatiller Parametre Yönetimi'nden).
                             </p>
                         </div>
                     </div>
@@ -1448,6 +1590,20 @@ function ScheduleEditModal({ year, row, applied, onClose, onSave }: {
                         <p className="text-xs text-slate-400">Oluşacak uygulama sayısı: <b>{taskCount}</b></p>
                     </div>
                 )}
+
+                <details className="rounded-lg border border-slate-200 bg-white px-3 py-2" data-testid="year-planning-values">
+                    <summary className="cursor-pointer text-sm font-medium text-slate-700">{year} için planlama değerleri (isteğe bağlı)</summary>
+                    <p className="mt-1 text-xs text-slate-500">Boş bırakılan alanlarda kontrol envanterindeki değer ve {year} parametreleri kullanılır. Planlanan başlangıç/bitiş dışındaki dönemlere görev açılmaz (yıl ortası ekleme / sonlandırma).</p>
+                    <div className="mt-2 grid grid-cols-2 gap-2 text-sm md:grid-cols-3">
+                        {([['technicalDepth', 'Teknik derinlik (1–5)'], ['prepHours', 'Hazırlık (s)'], ['execHours', 'Uygulama (s)'], ['evalHours', 'Değerlendirme (s)'], ['secondReviewHours', '2. kontrolcü (s)']] as const).map(([k, l]) => (
+                            <label key={k}><span className="block text-xs text-slate-600">{l}</span><input type="number" min={0} step={k === 'technicalDepth' ? 1 : 0.25} value={plan[k] ?? ''} onChange={(e) => setPlan({ ...plan, [k]: e.target.value })} className={`${inputCls} w-full`} /></label>
+                        ))}
+                        <label><span className="block text-xs text-slate-600">2. kontrolcü ihtiyacı</span><select value={plan.secondReviewRequired ?? ''} onChange={(e) => setPlan({ ...plan, secondReviewRequired: e.target.value })} className={`${inputCls} w-full bg-white`}><option value="">Varsayılan</option><option value="1">Gerekli</option><option value="0">Gerekli değil</option></select></label>
+                        <label><span className="block text-xs text-slate-600">Planlanan başlangıç</span><input type="date" min={`${year}-01-01`} max={`${year}-12-31`} value={plan.plannedStartDate ?? ''} onChange={(e) => setPlan({ ...plan, plannedStartDate: e.target.value })} className={`${inputCls} w-full`} /></label>
+                        <label><span className="block text-xs text-slate-600">Planlanan bitiş</span><input type="date" min={`${year}-01-01`} max={`${year}-12-31`} value={plan.plannedEndDate ?? ''} onChange={(e) => setPlan({ ...plan, plannedEndDate: e.target.value })} className={`${inputCls} w-full`} /></label>
+                        <label className="col-span-2 md:col-span-3"><span className="block text-xs text-slate-600">Planlama notu</span><input maxLength={1000} value={plan.planningNote ?? ''} onChange={(e) => setPlan({ ...plan, planningNote: e.target.value })} className={`${inputCls} w-full`} /></label>
+                    </div>
+                </details>
 
                 {requiresReason && (
                     <div>
@@ -1468,6 +1624,7 @@ function ScheduleEditModal({ year, row, applied, onClose, onSave }: {
                             selectedMonths: isAdHoc ? [] : row.effectiveSelectedMonths,
                             controlDate: isAdHoc && controlDate ? new Date(controlDate).toISOString() : undefined,
                             reason: requiresReason ? reason : undefined,
+                            planning: planBody(),
                         })}
                     >
                         Taslağa Uygula

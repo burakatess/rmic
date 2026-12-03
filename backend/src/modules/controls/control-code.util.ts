@@ -11,3 +11,7 @@ export async function generateControlCode(db: Parameters<typeof nextCounterValue
     const value = await nextCounterValue(db, 'control-code');
     return `BTK.${value.toString().padStart(4, '0')}`;
 }
+
+/** Elle girilen kontrol kodu biçimi — arayüzdeki kuralla aynı: "BTK." + en az 4 rakam (ör. BTK.0001). */
+export const CONTROL_CODE_PATTERN = /^BTK\.\d{4,}$/;
+export const CONTROL_CODE_FORMAT_MESSAGE = 'Kontrol kodu BTK.0001 biçiminde olmalıdır ("BTK." ve en az 4 rakam).';

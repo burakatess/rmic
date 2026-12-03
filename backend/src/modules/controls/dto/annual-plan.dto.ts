@@ -1,7 +1,7 @@
 import { Transform, Type } from 'class-transformer';
 import {
-    IsArray, IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsOptional, IsString,
-    ArrayMaxSize, IsNotEmpty, Max, MaxLength, Min, ValidateNested,
+    IsArray, IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsString,
+    ArrayMaxSize, IsNotEmpty, Max, MaxLength, Min, ValidateIf, ValidateNested,
 } from 'class-validator';
 import { ControlFrequency } from '@prisma/client';
 
@@ -30,6 +30,7 @@ export class AnnualPlanWorkspaceQueryDto {
     @IsOptional() @Transform(({ value }) => value === 'true' || value === true) @IsBoolean() changedInDraft?: boolean;
     @IsOptional() @Transform(({ value }) => value === 'true' || value === true) @IsBoolean() assignmentIncomplete?: boolean;
 
+    @IsOptional() @Transform(({ value }) => value === 'true' || value === true) @IsBoolean() allMatching?: boolean;
     @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
     @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) pageSize?: number;
 }
@@ -45,6 +46,18 @@ export class AnnualPlanDraftItemPatchDto {
     // Not: EmptyToUndefined KULLANILMAZ — '' "atamayı temizle" demek.
     @IsOptional() @IsString() assigneeId?: string;
     @IsOptional() @IsString() secondControllerId?: string;
+
+    // ── BTİK yıla özel planlama değerleri (2026-12). null = alanı temizle (kontrol varsayılanına dön).
+    @IsOptional() @ValidateIf((_o, v) => v !== null) @IsInt() @Min(1) @Max(10) technicalDepth?: number | null;
+    @IsOptional() @ValidateIf((_o, v) => v !== null) @IsNumber() @Min(0) @Max(500) prepHours?: number | null;
+    @IsOptional() @ValidateIf((_o, v) => v !== null) @IsNumber() @Min(0) @Max(500) execHours?: number | null;
+    @IsOptional() @ValidateIf((_o, v) => v !== null) @IsNumber() @Min(0) @Max(500) evalHours?: number | null;
+    @IsOptional() @ValidateIf((_o, v) => v !== null) @IsNumber() @Min(0) @Max(500) secondReviewHours?: number | null;
+    @IsOptional() @ValidateIf((_o, v) => v !== null) @IsBoolean() secondReviewRequired?: boolean | null;
+    @IsOptional() @ValidateIf((_o, v) => v !== null) @IsString() @MaxLength(40) priorityCode?: string | null;
+    @IsOptional() @ValidateIf((_o, v) => v !== null) @IsDateString() plannedStartDate?: string | null;
+    @IsOptional() @ValidateIf((_o, v) => v !== null) @IsDateString() plannedEndDate?: string | null;
+    @IsOptional() @ValidateIf((_o, v) => v !== null) @IsString() @MaxLength(1000) planningNote?: string | null;
 }
 
 export class SaveDraftItemsDto {

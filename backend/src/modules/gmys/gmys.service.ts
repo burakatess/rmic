@@ -53,6 +53,8 @@ export class GmysService {
             });
             // Riskteki GMY adı gösterim kopyasıdır; ad değişince bağlı riskler de güncellenir.
             if (name !== undefined && name !== existing.name) {
+                await tx.directorate.updateMany({ where: { gmyId: id }, data: { gmy: name } });
+                await tx.control.updateMany({ where: { directorateRel: { gmyId: id }, deletedAt: null }, data: { gmy: name } });
                 await tx.risk.updateMany({ where: { gmyId: id }, data: { ilgiliGmy: name } });
             }
             await this.log(userId, 'UPDATE', id, existing, g, tx);

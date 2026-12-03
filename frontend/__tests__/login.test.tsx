@@ -38,7 +38,7 @@ describe('Login Page', () => {
 
         // Check for email and password inputs
         expect(screen.getByPlaceholderText('ornek@sirket.com')).toBeInTheDocument();
-        expect(screen.getByPlaceholderText('••••••••')).toBeInTheDocument();
+        expect(screen.getByPlaceholderText('Şifrenizi girin')).toBeInTheDocument();
 
         // Check for the login button
         expect(screen.getByRole('button', { name: /Giriş Yap/i })).toBeInTheDocument();
@@ -48,7 +48,7 @@ describe('Login Page', () => {
         renderLogin();
 
         const emailInput = await screen.findByPlaceholderText('ornek@sirket.com');
-        const passwordInput = screen.getByPlaceholderText('••••••••');
+        const passwordInput = screen.getByPlaceholderText('Şifrenizi girin');
 
         fireEvent.change(emailInput, { target: { value: 'admin@grc.com' } });
         fireEvent.change(passwordInput, { target: { value: 'password123' } });

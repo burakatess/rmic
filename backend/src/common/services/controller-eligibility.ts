@@ -1,5 +1,4 @@
 import { matchesPermission } from '../util/permission-match';
-import { hasOrgScope } from './access-scope.service';
 
 /**
  * Kontrolcü uygunluğu — Yıllık Plan, dönem kontrolü ve test atamalarında TEK kural.
@@ -7,8 +6,9 @@ import { hasOrgScope } from './access-scope.service';
  *  - aktif kullanıcı
  *  - işlem izni: birinci kontrolcü test yürütür (control:test; IKS uyumu için test:execute),
  *    ikinci kontrolcü testi onaylar (control:approve — control:* ve * kapsar)
- *  - kayıt kapsamı: kurum geneli test kapsamı veya kontrolün direktörlüğüne üyelik
- *    (kayıt kapsamı uygulaması kapalıyken herkes kurum geneli sayılır — mevcut davranış)
+ *  - direktörlük üyeliği ARANMAZ (kullanıcı kararı 2026-12): iç kontrol rollerindeki herkes her birimin
+ *    kontrolüne seçilebilir; atanan kişi testi ve dönem kontrolünü kayıt kapsamında atama üzerinden görür
+ *    (access-scope: controlTestWhere assigneeId/secondControllerId).
  *  - birinci ve ikinci kontrolcü farklı kişi (atama doğrulamasında ayrıca denetlenir)
  */
 export type ControllerRole = 'assignee' | 'secondController';
@@ -36,9 +36,7 @@ export function controllerIneligibility(
     if (!CONTROLLER_PERMISSIONS[role].some(p => matchesPermission(perms, p))) {
         return role === 'assignee' ? 'test yürütme izni yok (control:test)' : 'test onay izni yok (control:approve)';
     }
-    if (scopeEnforced && !hasOrgScope(perms, 'controlTest')) {
-        if (!controlDirectorateId) return 'kontrolün direktörlüğü yok ve kurum geneli kapsamı yok';
-        if (!user.directorateIds.includes(controlDirectorateId)) return 'kontrolün direktörlüğü üzerinde kayıt kapsamı yok';
-    }
+    // controlDirectorateId / scopeEnforced imzada kalır (çağıranlar değişmesin); kural artık yalnız izne bakar.
+    void controlDirectorateId; void scopeEnforced;
     return null;
 }

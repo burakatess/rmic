@@ -1,7 +1,7 @@
-import { Injectable, NotFoundException, BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ConflictException, ForbiddenException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma';
 import { getLastBusinessDay, getFridaysInYear, TURKISH_MONTH_INDEX } from './control-period.util';
-import { generateControlCode } from './control-code.util';
+import { CONTROL_CODE_FORMAT_MESSAGE, CONTROL_CODE_PATTERN, generateControlCode } from './control-code.util';
 import { nextTestCode } from './test-code.util';
 import { projectControlStatus, projectTestStatus } from '../../common/workflow/workflow-projection';
 import { overdueTestWhere, isTestOverdue, ACTIVE_TEST_STATUSES, OPEN_TEST_STATUSES } from '../../common/util/metric-definitions';
@@ -10,10 +10,95 @@ import { personFieldWhere } from '../../common/util/person-filter';
 import { CompleteControlTestDto, CreateControlTestDto } from './dto';
 import { parsePaging, safeOrderBy } from '../../common/util/list-query';
 import { Prisma } from '@prisma/client';
+import { CONTROL_CODE_FIELDS, NATURE_LABELS } from './planning/planning-meta';
+import { paramIndex, resolveUnitHours } from './planning/planning-calc';
+import { PlanningParamService } from './planning/planning-param.service';
+import { versionSnapshot, VERSIONED_CONTROL_FIELDS } from './planning/planning-snapshot';
+
+/** Kontrol kaydındaki BTİK planlama alanları (2026-12). */
+const PLANNING_CONTROL_FIELDS = [
+    'areaCode', 'subAreaCode', 'kindCode', 'methodCode', 'priorityCode', 'technicalDepth', 'prepHours', 'execHours', 'evalHours',
+    'secondReviewHours', 'secondReviewRequired', 'automationPotential', 'automationType', 'automationDetail', 'orgUnitId', 'optimizationGroupId',
+    // Kontrol geçerlilik başlangıcı/bitişi kaldırıldı (kullanıcı kararı 2026-12): kontrol silinene kadar envanterde
+    // kalır, hangi yıl uygulanacağı Yıllık Plan'da belirlenir. Eski kolon değerleri hiçbir hesapta kullanılmaz.
+    'planningNote',
+] as const;
+
+type ClassifiedControl = Pick<Prisma.ControlGetPayload<object>, 'areaCode' | 'subAreaCode' | 'kindCode' | 'methodCode'>
+    & Parameters<typeof resolveUnitHours>[0];
+
+function controlClassification(control: ClassifiedControl, parameters: ReturnType<typeof paramIndex>) {
+    return {
+        area: parameters.name('ALAN', control.areaCode),
+        subArea: parameters.name('ALTALAN', control.subAreaCode),
+        kind: parameters.name('TUR', control.kindCode),
+        method: parameters.name('YONTEM', control.methodCode),
+        hours: resolveUnitHours(control, parameters),
+    };
+}
 
 @Injectable()
 export class ControlsService {
-    constructor(private prisma: PrismaService) { }
+    constructor(private prisma: PrismaService, @Optional() private planningParams?: PlanningParamService) { }
+
+    /**
+     * BTİK planlama alanlarını (2026-12) doğrular ve Prisma verisine çevirir. Kod alanları, tanımlı herhangi bir
+     * planlama yılı setinde bulunmalıdır (henüz hiç set yoksa kurulum aşamasıdır, serbest). Birim seçilen
+     * direktörlüğe ait olmalıdır. Gönderilmeyen alan dokunulmaz; null alanı temizler.
+     */
+    private async planningFields(data: any, directorateId: string | null | undefined, db: any = this.prisma): Promise<Record<string, unknown>> {
+        const out: Record<string, unknown> = {};
+        for (const f of PLANNING_CONTROL_FIELDS) if (data[f] !== undefined) out[f] = data[f];
+        for (const [field, group] of Object.entries(CONTROL_CODE_FIELDS)) {
+            const v = out[field];
+            if (v === undefined || v === null) continue;
+            const setExists = await db.planningParameter.count({ where: { group } });
+            if (setExists && !(await db.planningParameter.findFirst({ where: { group, code: v as string } }))) {
+                throw new BadRequestException(`Geçersiz planlama değeri: “${v}” (${group}) parametrelerde tanımlı değil`);
+            }
+        }
+        if (out.technicalDepth != null && await db.planningParameter.count({ where: { group: 'DERINLIK' } })
+            && !(await db.planningParameter.findFirst({ where: { group: 'DERINLIK', code: String(out.technicalDepth) } }))) {
+            throw new BadRequestException(`Geçersiz teknik derinlik seviyesi: ${out.technicalDepth}`);
+        }
+        if (out.orgUnitId) {
+            const u = await db.orgUnit.findUnique({ where: { id: out.orgUnitId as string }, select: { directorateId: true } });
+            if (!u) throw new BadRequestException('Geçersiz birim: seçilen birim bulunamadı');
+            if (directorateId && u.directorateId !== directorateId) throw new BadRequestException('Seçilen birim kontrolün direktörlüğüne ait değil');
+        }
+        if (out.optimizationGroupId && !(await db.controlOptimizationGroup.findUnique({ where: { id: out.optimizationGroupId as string } }))) {
+            throw new BadRequestException('Geçersiz optimizasyon grubu');
+        }
+        if (out.automationDetail === null) out.automationDetail = Prisma.DbNull;
+        return out;
+    }
+
+    /** Kontrolün sürüm geçmişi (ControlVersion) — en yeni önce. */
+    async getVersions(id: string) {
+        await this.assertControlExists(id);
+        const versions = await this.prisma.controlVersion.findMany({ where: { controlId: id }, orderBy: { version: 'desc' } });
+        const users = await this.prisma.user.findMany({ where: { id: { in: versions.map(v => v.createdById).filter(Boolean) as string[] } }, select: { id: true, firstName: true, lastName: true } });
+        const nm = new Map(users.map(u => [u.id, `${u.firstName} ${u.lastName}`]));
+        const scopes = await this.prisma.controlYearScope.findMany({ where: { controlId: id }, select: { year: true, controlVersion: true, status: true }, orderBy: { year: 'asc' } });
+        return { versions: versions.map(v => ({ ...v, createdBy: v.createdById ? nm.get(v.createdById) ?? '—' : null })), scopes };
+    }
+
+    /** Kontrolü kopyala: tanım + sınıflandırma + planlama varsayılanları yeni kodla (kapsam, test, risk/mevzuat eşleştirmesi kopyalanmaz). */
+    async copy(id: string, userId: string, name?: string) {
+        const src: any = await this.prisma.control.findUnique({ where: { id } });
+        if (!src || src.deletedAt) throw new NotFoundException('Kontrol bulunamadı');
+        const data: any = {};
+        for (const f of ['description', 'type', 'nature', 'automation', 'frequency', 'controlPeriod', 'directorateId', 'directorate', 'gmy', 'mehaz', 'testSteps', 'notes', 'selectedMonths', ...PLANNING_CONTROL_FIELDS]) {
+            if (src[f] !== undefined && src[f] !== null) data[f] = src[f];
+        }
+        return this.prisma.$transaction(async (tx) => {
+            const controlId = await generateControlCode(tx);
+            const created = await tx.control.create({ data: { ...data, controlId, name: name || `${src.name} (Kopya)`, status: 'ACTIVE', ownerId: userId } });
+            await tx.controlVersion.create({ data: { controlId: created.id, version: 1, snapshot: versionSnapshot(created) as any, changeNote: `Kopyalandı: ${src.controlId}`, changedKeys: [], createdById: userId } });
+            await tx.auditLog.create({ data: { userId, action: 'CREATE', entityType: 'Control', entityId: created.id, newValue: { ...created, copiedFrom: src.controlId } as any } });
+            return created;
+        });
+    }
 
     private duplicateControlCode(controlId: string) {
         return new ConflictException({
@@ -60,12 +145,16 @@ export class ControlsService {
             where.yearScopes = { some: { year: parseInt(year, 10), status: 'ACTIVE' } };
         }
 
-        const [controls, total] = await Promise.all([
+        const inventory = query.inventory === 'true';
+        const currentYear = new Date().getFullYear();
+        const [controls, total, paramSet] = await Promise.all([
             this.prisma.control.findMany({
                 where,
                 include: {
-                    owner: { select: { id: true, firstName: true, lastName: true, email: true, department: true } },                    directorateRel: { select: { id: true, name: true, code: true } },
+                    owner: { select: { id: true, firstName: true, lastName: true, email: true, department: true } },
+                    directorateRel: { select: { id: true, name: true, code: true, gmyUnit: { select: { name: true } } } },
                     risks: { where: sc.risk ? { risk: sc.risk } : undefined, include: { risk: { select: { id: true, riskId: true, name: true } } } },
+                    ...(inventory && { orgUnit: { select: { name: true } } }),
                     yearScopes: { where: { status: 'ACTIVE' }, select: { year: true }, orderBy: { year: 'asc' } },
                     _count: {
                         select: {
@@ -80,14 +169,33 @@ export class ControlsService {
                 orderBy: safeOrderBy(sortBy, sortOrder, Prisma.ControlScalarFieldEnum, 'createdAt', 'desc'),
             }),
             this.prisma.control.count({ where }),
+            inventory ? this.planningParams?.getParams(currentYear) : undefined,
         ]);
 
-        const currentYear = new Date().getFullYear();
-        const summaries = await this.listSummaries(controls.map((c: any) => c.id), currentYear, sc);
+        const parameters = paramSet ? paramIndex(paramSet.params) : null;
+        const contactIds = inventory ? [...new Set(controls.flatMap(control => control.contactPersonId ? [control.contactPersonId] : []))] : [];
+        const [summaries, contacts] = await Promise.all([
+            this.listSummaries(controls.map(control => control.id), currentYear, sc),
+            contactIds.length ? this.prisma.user.findMany({
+                where: { id: { in: contactIds }, deletedAt: null },
+                select: { id: true, firstName: true, lastName: true },
+            }) : [],
+        ]);
+        const contactNames = new Map(contacts.map(user => [user.id, `${user.firstName} ${user.lastName}`]));
         const data = controls.map((c: any) => {
             const scopeYears = c.yearScopes.map((s: any) => s.year);
             return {
-                ...c, scopeYears, ...projectControlStatus(scopeYears.includes(currentYear), currentYear),
+                ...c,
+                ...(parameters && {
+                    inventoryDetails: {
+                        ...controlClassification(c, parameters),
+                        nature: parameters.get('NITELIK', c.nature)?.name ?? NATURE_LABELS[c.nature] ?? c.nature,
+                        contactPerson: contactNames.get(c.contactPersonId),
+                        frequency: parameters.get('SIKLIK', c.frequency)?.name,
+                        parameterYear: paramSet?.sourceYear ?? currentYear,
+                    },
+                }),
+                scopeYears, ...projectControlStatus(scopeYears.includes(currentYear), currentYear),
                 ...(summaries.get(c.id) ?? { testSummary: { year: currentYear, planned: 0, completed: 0, overdue: 0, nextPlannedDate: null }, openFindingCount: 0 }),
             };
         });
@@ -221,7 +329,9 @@ export class ControlsService {
             linkedMap.set(l.finding.id, e);
         }
         const linkedFindings = [...linkedMap.values()].map(e => ({ ...e.finding, viaTests: e.tests }));
-        return { ...control, tests, linkedFindings, scopeYears, ...projectControlStatus(scopeYears.includes(currentYear), currentYear) };
+        const paramSet = await this.planningParams?.getParams(currentYear);
+        const inventoryDetails = controlClassification(control, paramIndex(paramSet?.params ?? []));
+        return { ...control, tests, linkedFindings, scopeYears, inventoryDetails, ...projectControlStatus(scopeYears.includes(currentYear), currentYear) };
     }
 
     /**
@@ -264,18 +374,24 @@ export class ControlsService {
         // artık yazılabilir DEĞİL (bkz. plan D5/D6) — DTO'da zaten yoklar, ama
         // servis katmanında da savunmacı biçimde ...rest'e sızmaları engellenir.
         const { months, status, isActive, ownerId: _ownerId, testPerformerId: _tp, reviewerId: _rv, secondControllerId: _sc, ...rest } = data;
+        // Ad kontrol tanımından türetilir; ikisi de boş kontrol kaydedilmez (form ve içe aktarma da tanımı zorunlu tutar).
+        if (!String(data.description ?? '').trim() && !String(data.name ?? '').trim()) {
+            throw new BadRequestException('Kontrol tanımı zorunludur.');
+        }
         let controlStatus: 'ACTIVE' | 'PASSIVE' = 'ACTIVE';
         if (isActive === false || status === 'PASSIVE') controlStatus = 'PASSIVE';
 
         // directorateId FK doğrulaması — Prisma FK 500 yerine okunur 400
         let directorateName: string | null = null;
+        let directorateGmy: string | undefined;
         if (data.directorateId) {
             const dirExists = await this.prisma.directorate.findUnique({
-                where: { id: data.directorateId }, select: { id: true, name: true },
+                where: { id: data.directorateId }, select: { id: true, name: true, gmyUnit: { select: { name: true } } },
             });
             if (!dirExists) throw new BadRequestException('Geçersiz direktörlük: seçilen direktörlük bulunamadı');
             // Eski serbest metin `directorate` alanı FK'den türetilir (onu okuyan liste/rapor/bulgu formu boş kalmasın).
             directorateName = dirExists.name;
+            directorateGmy = dirExists.gmyUnit?.name;
         }
 
         const controlId = data.controlId || await generateControlCode(this.prisma);
@@ -286,7 +402,13 @@ export class ControlsService {
                 select: { id: true },
             });
             if (existingControl) throw this.duplicateControlCode(controlId);
+            // Biçim yalnız arayüzde denetleniyordu; API "XYZ-1" gibi kodları kabul ediyordu (QA 2026-12).
+            if (!CONTROL_CODE_PATTERN.test(String(controlId).trim())) throw new BadRequestException(CONTROL_CODE_FORMAT_MESSAGE);
         }
+
+        const { changeNote, ...restNoNote } = rest;
+        for (const f of PLANNING_CONTROL_FIELDS) delete (restNoNote as any)[f];
+        const planning = await this.planningFields(data, data.directorateId || null);
 
         let control: any;
         try {
@@ -294,9 +416,11 @@ export class ControlsService {
             control = await this.prisma.$transaction(async (tx) => {
               const created = await tx.control.create({
                 data: {
-                    ...rest,
+                    ...restNoNote,
+                    ...(directorateGmy !== undefined && { gmy: directorateGmy }),
+                    ...planning,
                     controlId,
-                    name: data.name || controlId,
+                    name: data.name || data.description?.trim().slice(0, 500) || controlId,
                     description: data.description || '',
                     type: data.type || 'BT',
                     nature: data.nature || 'PREVENTIVE',
@@ -312,6 +436,9 @@ export class ControlsService {
                     owner: { select: { id: true, firstName: true, lastName: true, email: true } },
                     directorateRel: { select: { id: true, name: true, code: true } },
                 },
+              });
+              await tx.controlVersion.create({
+                data: { controlId: created.id, version: created.version, snapshot: versionSnapshot(created) as any, changeNote: changeNote || 'İlk sürüm', changedKeys: [], createdById: userId },
               });
               await tx.auditLog.create({
                 data: { userId, action: 'CREATE', entityType: 'Control', entityId: created.id, newValue: created },
@@ -353,15 +480,17 @@ export class ControlsService {
 
         // directorateId doğrulaması: FK 500 yerine 400
         let directorateName: string | null = null;
+        let directorateGmy: string | undefined;
         if (data.directorateId) {
             const dirExists = await this.prisma.directorate.findUnique({
                 where: { id: data.directorateId },
-                select: { id: true, name: true },
+                select: { id: true, name: true, gmyUnit: { select: { name: true } } },
             });
             if (!dirExists) {
                 throw new BadRequestException('Geçersiz direktörlük: seçilen direktörlük bulunamadı');
             }
             directorateName = dirExists.name;
+            directorateGmy = dirExists.gmyUnit?.name;
         }
 
         // Whitelist: yalnızca Control şemasında olan alanlar
@@ -370,6 +499,12 @@ export class ControlsService {
             'controlPeriod', 'controlDate', 'mehaz', 'testSteps', 'notes', 'gmy'];
         for (const key of ALLOWED) {
             if (data[key] !== undefined) updateData[key] = data[key];
+        }
+        // Kod değişiyorsa: biçim ve mükerrer denetimi (eski biçimli kayıtlar kodları değişmedikçe etkilenmez).
+        if (updateData.controlId !== undefined && updateData.controlId !== (existing as any).controlId) {
+            if (!CONTROL_CODE_PATTERN.test(String(updateData.controlId).trim())) throw new BadRequestException(CONTROL_CODE_FORMAT_MESSAGE);
+            const taken = await this.prisma.control.findUnique({ where: { controlId: updateData.controlId }, select: { id: true } });
+            if (taken && taken.id !== id) throw this.duplicateControlCode(updateData.controlId);
         }
 
         // ownerId/testPerformerId/reviewerId/secondControllerId ARTIK BU YOLDAN
@@ -386,15 +521,21 @@ export class ControlsService {
         if (data.directorateId !== undefined) updateData.directorateId = data.directorateId || null;
         // Eski serbest metin `directorate` FK ile senkron tutulur.
         if (directorateName) updateData.directorate = directorateName;
+        if (directorateGmy !== undefined) updateData.gmy = directorateGmy;
+
+        // BTİK planlama alanları (doğrulanmış) — sürüm geçmişine dahil.
+        Object.assign(updateData, await this.planningFields(data, data.directorateId !== undefined ? (data.directorateId || null) : (existing as any).directorateId));
 
         // Kontrol SÜRÜMÜ — yalnızca tanım/test adımları/mehaz/ad GERÇEKTEN
         // değiştiyse artar (madde 17). Bu, uygulanmış Dönem Kontrollerinin
         // "kaynak kontrolde yeni sürüm var" göstergesinin dayanağıdır — geçmiş
         // dönemler sessizce değişmez, yalnızca açık "Yeni sürümü uygula"
         // işlemiyle (control-scope.service.ts::applyNewVersion) güncellenir.
-        const VERSION_FIELDS = ['name', 'description', 'testSteps', 'mehaz'] as const;
-        const definitionChanged = VERSION_FIELDS.some(f => updateData[f] !== undefined && updateData[f] !== (existing as any)[f]);
-        if (definitionChanged) updateData.version = { increment: 1 };
+        // 2026-12: sınıflandırma, planlama varsayılanları ve geçerlilik tarihleri de sürümlenir (ControlVersion);
+        // uygulanmış Dönem Kontrolleri “yeni sürüm var” göstergesiyle açıkça güncellenir, sessizce değişmez.
+        const same = (a: unknown, b: unknown) => JSON.stringify(a instanceof Date ? a.toISOString() : a ?? null) === JSON.stringify(b instanceof Date ? b.toISOString() : b ?? null);
+        const changedKeys = (VERSIONED_CONTROL_FIELDS as readonly string[]).filter(f => f !== 'status' && updateData[f] !== undefined && !same(updateData[f] === Prisma.DbNull ? null : updateData[f], (existing as any)[f]));
+        if (changedKeys.length) updateData.version = { increment: 1 };
 
         return this.prisma.$transaction(async (tx) => {
             const control = await tx.control.update({
@@ -406,6 +547,11 @@ export class ControlsService {
                 },
             });
 
+            if (changedKeys.length) {
+                await tx.controlVersion.create({
+                    data: { controlId: id, version: control.version, snapshot: versionSnapshot(control) as any, changeNote: data.changeNote || null, changedKeys, createdById: userId },
+                });
+            }
             await tx.auditLog.create({
                 data: { userId, action: 'UPDATE', entityType: 'Control', entityId: id, oldValue: existing, newValue: control },
             });
@@ -425,27 +571,20 @@ export class ControlsService {
         const current = await this.assertControlExists(id);
         if (current.status === 'ACTIVE') throw new BadRequestException('Kontrol zaten aktif');
         return this.prisma.$transaction(async (tx) => {
-            const control = await tx.control.update({
-                where: { id },
-                data: { status: 'ACTIVE' },
-            });
-            await tx.auditLog.create({
-                data: { userId, action: 'ACTIVATE', entityType: 'Control', entityId: id },
-            });
+            const control = await tx.control.update({ where: { id }, data: { status: 'ACTIVE' } });
+            await tx.auditLog.create({ data: { userId, action: 'ACTIVATE', entityType: 'Control', entityId: id } });
             return control;
         });
     }
 
-    async passivate(id: string, userId: string) {
+    async passivate(id: string, userId: string, opts: { reason?: string } = {}) {
         const current = await this.assertControlExists(id);
         if (current.status === 'PASSIVE') throw new BadRequestException('Kontrol zaten pasif');
+        // Geçerlilik bitişi seçeneği kaldırıldı (2026-12): hangi yıl uygulanacağı Yıllık Plan'da belirlenir.
         return this.prisma.$transaction(async (tx) => {
-            const control = await tx.control.update({
-                where: { id },
-                data: { status: 'PASSIVE' },
-            });
+            const control = await tx.control.update({ where: { id }, data: { status: 'PASSIVE' } });
             await tx.auditLog.create({
-                data: { userId, action: 'PASSIVATE', entityType: 'Control', entityId: id },
+                data: { userId, action: 'PASSIVATE', entityType: 'Control', entityId: id, newValue: { reason: opts.reason ?? null } },
             });
             return control;
         });

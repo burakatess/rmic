@@ -115,6 +115,12 @@ export interface ControlHistoryEntry {
     detail: string | null;
 }
 
+export interface DirectorateOption {
+    id: string; name: string; code: string | null; isActive: boolean;
+    gmy: string | null; gmyId: string | null;
+    gmyUnit?: { id: string; name: string; isActive: boolean } | null;
+}
+
 export interface GmyOption {
     id: string; name: string; code?: string | null; isActive: boolean;
     responsibleUser?: { id: string; firstName: string; lastName: string } | null;
@@ -467,14 +473,14 @@ class ApiClient {
     // Directorates
     async getDirectorates(params?: { isActive?: string }) {
         const query = params ? '?' + new URLSearchParams(params as Record<string, string>).toString() : '';
-        return this.request<any[]>(`/directorates${query}`);
+        return this.request<DirectorateOption[]>(`/directorates${query}`);
     }
 
-    async createDirectorate(data: { name: string; code?: string; gmy?: string }) {
+    async createDirectorate(data: { name: string; code?: string; gmy?: string; gmyId?: string | null }) {
         return this.request('/directorates', { method: 'POST', body: data });
     }
 
-    async updateDirectorate(id: string, data: Partial<{ name: string; code: string; gmy: string; isActive: boolean }>) {
+    async updateDirectorate(id: string, data: Partial<{ name: string; code: string | null; gmy: string; gmyId: string | null; isActive: boolean }>) {
         return this.request(`/directorates/${id}`, { method: 'PUT', body: data });
     }
 
@@ -549,8 +555,8 @@ class ApiClient {
         return this.request(`/controls/${id}/activate`, { method: 'PATCH' });
     }
 
-    async passivateControl(id: string) {
-        return this.request(`/controls/${id}/passivate`, { method: 'PATCH' });
+    async passivateControl(id: string, body: { reason?: string } = {}) {
+        return this.request(`/controls/${id}/passivate`, { method: 'PATCH', body });
     }
 
     // Dashboard

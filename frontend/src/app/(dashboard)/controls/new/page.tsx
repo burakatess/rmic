@@ -3,7 +3,9 @@
 import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { ControlPlanningFields, planningPayload, type PlanningValues } from '@/components/controls/planning/ControlPlanningFields';
 import api from '@/lib/api';
+import { ControlOrganizationFields } from '@/components/controls/ControlOrganizationFields';
 import { useToast } from '@/components/ui/Toast';
 
 interface User {
@@ -13,23 +15,19 @@ interface User {
     department?: string | null;
 }
 
-interface Directorate {
-    id: string;
-    name: string;
-    isActive: boolean;
-}
 
 const FREQUENCIES = [
     { value: 'DAILY', label: 'Günlük' },
     { value: 'WEEKLY', label: 'Haftalık' },
     { value: 'MONTHLY', label: 'Aylık' },
     { value: 'QUARTERLY', label: '3 Aylık' },
+    { value: 'BIMONTHLY', label: '2 Aylık' },
+    { value: 'FOUR_MONTHLY', label: '4 Aylık' },
     { value: 'SEMI_ANNUAL', label: '6 Aylık' },
     { value: 'ANNUAL', label: 'Yıllık' },
     { value: 'AD_HOC', label: 'Arızi' },
 ];
 
-const GMY_LIST = ['GM', 'GMY1', 'GMY2', 'GMY3', 'GMY4', 'GMY5', 'GMY6', 'GMY7'];
 
 export default function NewControlPage() {
     const router = useRouter();
@@ -37,7 +35,6 @@ export default function NewControlPage() {
     const [loading, setLoading] = useState(false);
     const submissionLock = useRef(false);
     const [users, setUsers] = useState<User[]>([]);
-    const [directorates, setDirectorates] = useState<Directorate[]>([]);
 
     // Collapsible cards state
     const [collapsed, setCollapsed] = useState({
@@ -47,9 +44,10 @@ export default function NewControlPage() {
         attachment: false
     });
 
+    // BTİK planlama nitelikleri (2026-12)
+    const [planning, setPlanning] = useState<PlanningValues>({});
     const [formData, setFormData] = useState({
         summary: '',
-        name: '',
         description: '',
         mehaz: '',
         testSteps: '',
@@ -65,7 +63,6 @@ export default function NewControlPage() {
 
     useEffect(() => {
         loadUsers();
-        api.getDirectorates({ isActive: 'true' }).then(setDirectorates).catch(() => { });
     }, []);
 
     const loadUsers = async () => {
@@ -111,8 +108,8 @@ export default function NewControlPage() {
             return;
         }
 
-        if (!formData.name.trim()) {
-            toastError('Eksik Alan', 'Lütfen kontrol adını yazın.');
+        if (!formData.description.trim()) {
+            toastError('Eksik Alan', 'Lütfen kontrol tanımını yazın.');
             return;
         }
 
@@ -127,7 +124,6 @@ export default function NewControlPage() {
         try {
             await api.createControl({
                 controlId: formData.summary,
-                name: formData.name.trim(),
                 description: formData.description,
                 mehaz: formData.mehaz,
                 testSteps: formData.testSteps,
@@ -140,6 +136,7 @@ export default function NewControlPage() {
                 // ownerId artık kaydı oluşturan kişiyle backend'de sabitlenir, buradan
                 // gönderilmez. Atanan Kontrolcü/İkinci Kontrolcü Yıllık Plan'da seçilir.
                 contactPersonId: formData.contactPersonId || null,
+                ...planningPayload(planning),
             });
 
             toastSuccess('Başarılı', isDraft ? 'Taslak başarıyla kaydedildi.' : 'Kontrol başarıyla oluşturuldu. Yıllık kapsama almak için Yıllık Plan sayfasını kullanın.');
@@ -217,21 +214,6 @@ export default function NewControlPage() {
                                 </div>
 
                                 <div className="col-span-2">
-                                    <label htmlFor="ctl-name" className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">Kontrol Adı <span className="text-red-500">*</span></label>
-                                    <input
-                                        id="ctl-name"
-                                        type="text"
-                                        required
-                                        maxLength={200}
-                                        value={formData.name}
-                                        onChange={(e) => setFormData(prev => ({ ...prev, name: e.target.value }))}
-                                        className="w-full px-4 py-2.5 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-blue-500/10 focus:border-blue-500 transition-all text-sm font-semibold"
-                                        placeholder="Örn: Ayrıcalıklı Hesap Gözden Geçirmesi"
-                                    />
-                                    <p className="text-[10px] text-slate-400 mt-1">Listelerde ve raporlarda kontrol kodunun yanında görünen kısa ad.</p>
-                                </div>
-
-                                <div className="col-span-2">
                                     <p className="text-[11px] text-slate-400 bg-slate-50 border border-slate-100 rounded-xl px-4 py-2.5">
                                         Uygulama ayı/takvimi ve yıllık kapsam artık burada seçilmiyor — kontrolü oluşturduktan sonra{' '}
                                         <span className="font-semibold text-slate-500">Kontrol Yönetimi → Yıllık Plan</span> sayfasından planlayın.
@@ -305,30 +287,12 @@ export default function NewControlPage() {
                     {!collapsed.org && (
                         <div className="p-6 space-y-5">
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                                <div className="col-span-1">
-                                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">İlgili Genel Müdür Yardımcılığı</label>
-                                    <select
-                                        value={formData.gmy}
-                                        onChange={(e) => setFormData(prev => ({ ...prev, gmy: e.target.value }))}
-                                        className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none text-sm font-semibold"
-                                    >
-                                        <option value="">Genel Müdür Yardımcılığı Seçin</option>
-                                        {GMY_LIST.map(g => <option key={g} value={g}>{g}</option>)}
-                                    </select>
-                                </div>
-
-                                <div className="col-span-1">
-                                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">İlgili Direktörlük <span className="text-red-500">*</span></label>
-                                    <select
-                                        required
-                                        value={formData.directorateId}
-                                        onChange={(e) => setFormData(prev => ({ ...prev, directorateId: e.target.value }))}
-                                        className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none text-sm font-semibold"
-                                    >
-                                        <option value="">Direktörlük Seçin</option>
-                                        {directorates.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
-                                    </select>
-                                </div>
+                                <ControlOrganizationFields value={formData} onChange={value => {
+                                    if (value.directorateId !== formData.directorateId) {
+                                        setPlanning(prev => ({ ...prev, orgUnitId: null }));
+                                    }
+                                    setFormData(prev => ({ ...prev, ...value }));
+                                }} />
 
                                 <div className="col-span-1">
                                     <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">İletişim Kişisi (LDAP Bildirim Alacak Kişi)</label>
@@ -399,6 +363,20 @@ export default function NewControlPage() {
                             </div>
                         </div>
                     )}
+                </div>
+
+                {/* SECTION 3B: PLANLAMA NİTELİKLERİ (BTİK, 2026-12) */}
+                <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
+                    <div className="flex items-center gap-3 p-5 bg-slate-50/60 border-b border-slate-100">
+                        <span className="text-xl">🧮</span>
+                        <div>
+                            <h3 className="font-extrabold text-sm text-slate-800 uppercase tracking-wider">BÖLÜM 3B: PLANLAMA NİTELİKLERİ</h3>
+                            <p className="text-xs text-slate-400 mt-0.5">Sınıflandırma, süre, ikinci kontrolcü ihtiyacı ve geçerlilik — iş yükü ve kapasite hesaplarına girer</p>
+                        </div>
+                    </div>
+                    <div className="p-6">
+                        <ControlPlanningFields value={planning} onChange={setPlanning} directorateId={formData.directorateId} frequency={formData.frequency} />
+                    </div>
                 </div>
 
                 {/* SECTION 4: İLİŞKİLER VE DOSYALAR */}

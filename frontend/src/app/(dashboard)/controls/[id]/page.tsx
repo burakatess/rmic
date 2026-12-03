@@ -15,6 +15,8 @@ import { CreateFindingModal } from '@/components/modals/CreateFindingModal';
 import { FREQUENCY_LABELS } from '@/lib/control-labels';
 import ControlScopePanel from '@/components/controls/ControlScopePanel';
 import ControlHistoryPanel from '@/components/controls/ControlHistoryPanel';
+import { ControlVersionsPanel } from '@/components/controls/planning/ControlVersionsPanel';
+import planningApi from '@/lib/planning-api';
 import { DeletionRequestButton } from '@/components/workflow/DeletionRequestButton';
 
 interface User {
@@ -95,8 +97,18 @@ interface TestRecord {
     hasFinding?: boolean;
 }
 
+const CONTROL_HOUR_FIELDS = [
+    ['hz', 'Hazırlık (s)'],
+    ['uyg', 'Uygulama (s)'],
+    ['deg', 'Değerlendirme (s)'],
+    ['ik', '2. kontrolcü (s)'],
+] as const;
+type HourKey = (typeof CONTROL_HOUR_FIELDS)[number][0];
+const hourFormat = new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 2 });
+
 interface Control {
     id: string;
+    version?: number;
     controlId: string;
     name: string;
     description: string;
@@ -110,7 +122,6 @@ interface Control {
     lastTestDate: string;
     nextTestDate: string;
     owner: User | null;
-    inventoryStatus: 'ACTIVE' | 'PASSIVE';
     /** Yönetici onaylı silme: bekleyen talep ve onaylanmış silme (kayıt korunur) */
     deletionPending: boolean;
     deletedAt: string | null;
@@ -125,6 +136,13 @@ interface Control {
     yearScopes: any[];
     displayStatus?: string;
     statusReason?: string;
+    inventoryDetails?: {
+        area?: string;
+        subArea?: string;
+        kind?: string;
+        method?: string;
+        hours: { unit: Record<HourKey, number>; src: Record<HourKey, string> };
+    };
 }
 
 type BV = 'critical' | 'high' | 'medium' | 'low' | 'info' | 'success' | 'warning' | 'neutral' | 'primary';
@@ -195,11 +213,10 @@ export default function ControlDetailPage() {
     const { success, error: showError } = useToast();
     const { user } = useAuth();
     // Backend @Roles('SYSTEM_ADMIN','RISK_CONTROL_MANAGER') ile aynı küme — düğme yalnız izinli kullanıcıya görünür.
-    const canToggleStatus = user?.role?.name === 'SYSTEM_ADMIN' || user?.role?.name === 'RISK_CONTROL_MANAGER';
+    const canManageControl = user?.role?.name === 'SYSTEM_ADMIN' || user?.role?.name === 'RISK_CONTROL_MANAGER';
     // Kontrol silme talebini kontrol oluşturabilen roller açar; karar yöneticide (sunucu da denetler).
     const canRequestDelete = ['SYSTEM_ADMIN', 'RISK_CONTROL_MANAGER', 'AUDITOR'].includes(user?.role?.name ?? '');
-    const [statusConfirm, setStatusConfirm] = useState(false);
-    const [statusBusy, setStatusBusy] = useState(false);
+    const [copyBusy, setCopyBusy] = useState(false);
 
     const [activeTab, setActiveTab] = useState<string>('summary');
     const [control, setControl] = useState<Control | null>(null);
@@ -221,6 +238,7 @@ export default function ControlDetailPage() {
             if (data) {
                 setControl({
                     id: String(data.id),
+                    version: typeof data.version === 'number' ? data.version : undefined,
                     controlId: String(data.controlId || ''),
                     name: String(data.name || ''),
                     description: String(data.description || ''),
@@ -238,7 +256,6 @@ export default function ControlDetailPage() {
                         email: data.owner.email,
                         department: data.owner.department
                     } : null,
-                    inventoryStatus: data.status === 'PASSIVE' ? 'PASSIVE' : 'ACTIVE',
                     deletionPending: !!data.deletionRequestedAt && !data.deletedAt,
                     deletedAt: data.deletedAt ?? null,
                     deletionReason: data.deletionReason ?? null,
@@ -315,6 +332,7 @@ export default function ControlDetailPage() {
                     yearScopes: data.yearScopes || [],
                     displayStatus: data.displayStatus,
                     statusReason: data.statusReason,
+                    inventoryDetails: data.inventoryDetails,
                 });
                 setDataVersion(v => v + 1);
             }
@@ -391,20 +409,8 @@ export default function ControlDetailPage() {
         { key: 'findings', label: 'Bulgular & Aksiyonlar', count: control.linkedFindings.length + control.linkedOtherFindings.length },
         { key: 'tests', label: 'Test Planı', count: control.linkedTestRecords.length },
         { key: 'history', label: 'Değişiklik Geçmişi' },
+        { key: 'versions', label: 'Sürümler' },
     ];
-
-    const toggleStatus = async () => {
-        setStatusBusy(true);
-        try {
-            if (control.inventoryStatus === 'ACTIVE') await api.passivateControl(control.id);
-            else await api.activateControl(control.id);
-            success('Kaydedildi', control.inventoryStatus === 'ACTIVE' ? 'Kontrol envanterde pasifleştirildi.' : 'Kontrol envanterde aktifleştirildi.');
-            setStatusConfirm(false);
-            await fetchControlData(true);
-        } catch (e) {
-            showError('İşlem yapılamadı', (e as Error).message);
-        } finally { setStatusBusy(false); }
-    };
 
     return (
         <DetailShell>
@@ -415,12 +421,11 @@ export default function ControlDetailPage() {
                     { label: control.controlId },
                 ]}
                 entityId={control.controlId}
-                title={control.name}
+                title="Kontrol Detayı"
                 badges={
                     <>
                         {effCfg && <StatusBadge variant={effCfg.variant}>{effCfg.label}</StatusBadge>}
                         {control.deletedAt && <StatusBadge variant="critical">Silindi</StatusBadge>}
-                        {control.inventoryStatus === 'PASSIVE' && <StatusBadge variant="neutral">Envanterde pasif</StatusBadge>}
                         {hasFinding && <StatusBadge variant="critical" dot>{openFindings.length} Açık Bulgu</StatusBadge>}
                     </>
                 }
@@ -438,10 +443,12 @@ export default function ControlDetailPage() {
                         >
                             Düzenle
                         </Button>
-                        {canToggleStatus && (
-                            <Button variant={control.inventoryStatus === 'ACTIVE' ? 'outline' : 'success'} size="sm" onClick={() => setStatusConfirm(true)}>
-                                {control.inventoryStatus === 'ACTIVE' ? 'Pasifleştir' : 'Aktifleştir'}
-                            </Button>
+                        {canManageControl && (
+                            <Button variant="outline" size="sm" loading={copyBusy} onClick={async () => {
+                                setCopyBusy(true);
+                                try { const c = await planningApi.copyControl(control.id); success('Kontrol kopyalandı', `${c.controlId} oluşturuldu (kapsam, test ve eşleştirmeler kopyalanmaz).`); router.push(`/controls/${c.id}/edit`); }
+                                catch (e) { showError('Kopyalanamadı', (e as Error).message); } finally { setCopyBusy(false); }
+                            }}>Kopyala</Button>
                         )}
                         {canRequestDelete && (
                             <DeletionRequestButton type="CONTROL" id={control.id} code={control.controlId} pending={control.deletionPending} onDone={() => fetchControlData(true)} />
@@ -505,6 +512,40 @@ export default function ControlDetailPage() {
                                         <p className="text-sm text-slate-800 leading-relaxed">{control.mehaz || <span className="text-slate-400">Mehaz referansı tanımlanmamış.</span>}</p>
                                     </div>
                                 </div>
+
+                                <section aria-labelledby="control-classification-heading" className="rounded-xl border border-slate-200 p-4">
+                                    <h3 id="control-classification-heading" className="mb-3 text-sm font-semibold text-slate-900">Sınıflandırma ve süreler</h3>
+                                    <dl className="grid grid-cols-1 gap-x-4 gap-y-3 text-sm sm:grid-cols-2 xl:grid-cols-4">
+                                        {([
+                                            ['Kontrol kategorisi (alan)', control.inventoryDetails?.area],
+                                            ['Alt kategori', control.inventoryDetails?.subArea],
+                                            ['Kontrol türü (teknik / operasyonel)', control.inventoryDetails?.kind],
+                                            ['Kontrol yöntemi', control.inventoryDetails?.method],
+                                        ] as const).map(([label, value]) => (
+                                            <div key={label}>
+                                                <dt className="text-xs text-slate-500">{label}</dt>
+                                                <dd className="mt-1 font-medium text-slate-800">{value || '—'}</dd>
+                                            </div>
+                                        ))}
+                                    </dl>
+                                    <h4 className="mb-2 mt-4 border-t border-slate-100 pt-3 text-xs font-semibold text-slate-600">Uygulama başına süre (saat)</h4>
+                                    <dl className="grid grid-cols-2 gap-3 text-sm xl:grid-cols-4">
+                                        {CONTROL_HOUR_FIELDS.map(([key, label]) => {
+                                            const hours = control.inventoryDetails?.hours;
+                                            const source = hours?.src[key];
+                                            const value = hours?.unit[key];
+                                            return (
+                                                <div key={key} className="rounded-lg bg-slate-50 px-3 py-2">
+                                                    <dt className="text-xs text-slate-500">{label}</dt>
+                                                    <dd className="mt-1 font-medium tabular-nums text-slate-900">
+                                                        {source === 'Gerekli değil' || source === 'EKSİK' || value == null ? '—' : hourFormat.format(value)}
+                                                        {source && source !== 'Manuel' && <span className="ml-1.5 text-xs font-normal text-slate-500">{source === 'EKSİK' ? 'Girilmemiş' : source}</span>}
+                                                    </dd>
+                                                </div>
+                                            );
+                                        })}
+                                    </dl>
+                                </section>
 
                                 <div className={`rounded-xl border p-4 ${latestTest?.result === 'EFFECTIVE' ? 'bg-emerald-50 border-emerald-200' : latestTest?.result === 'INEFFECTIVE' ? 'bg-rose-50 border-rose-200' : 'bg-slate-50 border-slate-200'}`}>
                                     <div className="flex items-center gap-2 mb-1.5">
@@ -591,11 +632,8 @@ export default function ControlDetailPage() {
                                     <h3 className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-3">Organizasyonel uyum</h3>
                                     <div className="flex justify-between py-1.5"><span className="text-slate-500">Genel Müdür Yardımcılığı</span><span className="font-semibold text-slate-900">{control.gmy || '—'}</span></div>
                                     <div className="flex justify-between py-1.5"><span className="text-slate-500">İlgili Direktörlük</span><span className="font-semibold text-slate-900">{control.directorate || '—'}</span></div>
-                                    <div className="flex justify-between items-center py-1.5"><span className="text-slate-500">Envanter durumu</span>
-                                        <StatusBadge variant={control.inventoryStatus === 'ACTIVE' ? 'success' : 'neutral'}>{control.inventoryStatus === 'ACTIVE' ? 'Aktif' : 'Pasif'}</StatusBadge>
-                                    </div>
-                                    <div className="flex justify-between items-center py-1.5"><span className="text-slate-500">{currentYear} kapsamı</span>
-                                        <StatusBadge variant={control.displayStatus === 'AKTIF' ? 'success' : 'neutral'}>{control.displayStatus === 'AKTIF' ? 'Kapsamda' : 'Kapsam dışı'}</StatusBadge>
+                                    <div className="flex items-center justify-between py-1.5"><span className="text-slate-500">Durum</span>
+                                        <StatusBadge variant={control.displayStatus === 'AKTIF' ? 'success' : 'neutral'}>{control.displayStatus === 'AKTIF' ? 'Aktif' : 'Pasif'}</StatusBadge>
                                     </div>
                                 </div>
 
@@ -619,6 +657,7 @@ export default function ControlDetailPage() {
                     )}
 
                     {activeTab === 'history' && <ControlHistoryPanel key={dataVersion} controlId={control.id} />}
+                    {activeTab === 'versions' && <ControlVersionsPanel key={dataVersion} controlId={control.id} currentVersion={control.version} />}
 
                     {/* Tab: Yıllık Kapsam */}
                     {activeTab === 'yearScope' && (
@@ -846,23 +885,6 @@ export default function ControlDetailPage() {
                     )}
                 </div>
             </div>
-
-            <Modal open={statusConfirm} onClose={() => !statusBusy && setStatusConfirm(false)} size="md"
-                title={control.inventoryStatus === 'ACTIVE' ? 'Kontrolü pasifleştir' : 'Kontrolü aktifleştir'}
-                description={control.inventoryStatus === 'ACTIVE'
-                    ? 'Pasif kontrol envanterde kalır ve yeni yıl planlarına önerilmez. Geçmiş yıl kapsamları, testler ve bulgular etkilenmez.'
-                    : 'Kontrol yeniden envanterde aktif olur ve yıllık plana alınabilir.'}
-                footer={<div className="flex justify-end gap-2">
-                    <Button variant="outline" size="sm" onClick={() => setStatusConfirm(false)} disabled={statusBusy}>Vazgeç</Button>
-                    <Button variant={control.inventoryStatus === 'ACTIVE' ? 'danger' : 'success'} size="sm" loading={statusBusy} onClick={toggleStatus}>
-                        {control.inventoryStatus === 'ACTIVE' ? 'Pasifleştir' : 'Aktifleştir'}
-                    </Button>
-                </div>}>
-                <p className="text-sm text-slate-700"><b className="font-mono">{control.controlId}</b> · {control.name}</p>
-                {control.inventoryStatus === 'ACTIVE' && activeScopeYears.length > 0 && (
-                    <p className="text-[13px] text-amber-700 mt-2">Kontrol şu yılların kapsamında: {activeScopeYears.join(', ')}. Pasifleştirmek bu kapsamları kaldırmaz; gerekiyorsa Yıllık Kapsam sekmesinden ayrıca çıkarma talebi oluşturun.</p>
-                )}
-            </Modal>
 
             <CreateFindingModal
                 isOpen={isCreateFindingOpen}

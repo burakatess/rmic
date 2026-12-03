@@ -7,11 +7,15 @@ import api from '@/lib/api';
 
 import { useAuth, PermissionGate } from '../auth';
 
+type NavLink = { label: string; href: string; permission?: string };
+type NavGroup = { label: string; links: NavLink[] };
+
 interface NavItem {
     label: string;
     href?: string;
     icon: React.ReactNode;
-    children?: { label: string; href: string; permission?: string }[];
+    children?: NavLink[];
+    groups?: NavGroup[];
     permission?: string;
     /** Bunlardan herhangi biri yeterli (permission yoksa). */
     permissions?: string[];
@@ -83,12 +87,32 @@ const navigation: NavItem[] = [
                 <path d="M8.5 12.2l2.4 2.4 4.6-5" fill="none" />
             </svg>
         ),
-        children: [
-            { label: 'Kontrol Envanteri', href: '/controls' },
-            { label: 'Yıllık Plan', href: '/controls/annual-plan', permission: 'control:*' },
-            { label: 'Dönem Kontrolleri', href: '/controls/agenda' },
-            { label: 'Kontrol-Risk Eşleştirme', href: '/controls/mapping' },
-            { label: 'Kontrol Testi', href: '/controls/testing', permission: 'control:test' },
+        groups: [
+            { label: 'Planlama', links: [
+                { label: 'Ana Sayfa ve Dashboard', href: '/controls/planning', permission: 'control:*' },
+                { label: 'Kontrol Envanteri', href: '/controls' },
+                { label: 'Yıllık BT İç Kontrol Planı', href: '/controls/annual-plan', permission: 'control:*' },
+                { label: 'Yıllık Kontrol Takvimi', href: '/controls/planning/calendar', permission: 'control:*' },
+            ] },
+            { label: 'Kapasite & Analiz', links: [
+                { label: 'Periyodik Kontrol Dağılımı', href: '/controls/planning/distribution', permission: 'control:*' },
+                { label: 'Ekip ve Kapasite Planı', href: '/controls/planning/team', permission: 'control:*' },
+                { label: 'İş Yükü Analizi', href: '/controls/planning/workload', permission: 'control:*' },
+                { label: 'Organizasyonel Kapsam', href: '/controls/planning/organization', permission: 'control:*' },
+                { label: 'Kontrol Portföyü Analizi', href: '/controls/planning/portfolio', permission: 'control:*' },
+                { label: 'Risk ve Mevzuat Matrisi', href: '/controls/planning/matrix', permission: 'control:*' },
+                { label: 'Yıllar Arası Karşılaştırma', href: '/controls/planning/compare', permission: 'control:*' },
+            ] },
+            { label: 'Operasyon', links: [
+                { label: 'Dönem Kontrolleri', href: '/controls/agenda' },
+                { label: 'Kontrol Testi', href: '/controls/testing', permission: 'control:test' },
+                { label: 'Kontrol-Risk Eşleştirme', href: '/controls/mapping' },
+            ] },
+            { label: 'Veri Yönetimi', links: [
+                { label: 'Import ve Export Merkezi', href: '/controls/planning/import-export', permission: 'control:*' },
+                { label: 'Parametre Yönetimi', href: '/controls/planning/parameters', permission: 'control:*' },
+                { label: 'Kullanım Rehberi ve Veri Sözlüğü', href: '/controls/planning-guide' },
+            ] },
         ],
     },
     {
@@ -253,12 +277,25 @@ export default function Sidebar() {
     );
 }
 
-function NavItemComponent({ item, pathname, badge = 0 }: { item: NavItem; pathname: string; badge?: number }) {
-    const isActive = item.href
-        ? pathname === item.href
-        : item.children?.some((child) => pathname === child.href || (child.href !== '/risks' && pathname.startsWith(child.href)));
+/** Alt menüde etkin öğe: tam eşleşme yoksa en uzun ön ek (ör. /controls/planning/team'de yalnız ilgili öğe yanar, /controls değil). */
+function activeChildHref(children: NavLink[], pathname: string): string | null {
+    const exact = children.find((c) => c.href === pathname);
+    if (exact) return exact.href;
+    const prefix = children.filter((c) => c.href !== '/risks' && pathname.startsWith(`${c.href}/`)).sort((a, b) => b.href.length - a.href.length)[0];
+    return prefix?.href ?? null;
+}
 
-    if (item.children) {
+function NavItemComponent({ item, pathname, badge = 0 }: { item: NavItem; pathname: string; badge?: number }) {
+    const { hasPermission } = useAuth();
+    const groups = item.groups?.map(group => ({
+        ...group,
+        links: group.links.filter(link => !link.permission || hasPermission(link.permission)),
+    })).filter(group => group.links.length > 0);
+    const children = item.children ?? item.groups?.flatMap(group => group.links);
+    const activeChild = children ? activeChildHref(children, pathname) : null;
+    const isActive = item.href ? pathname === item.href : !!activeChild;
+
+    if (children) {
         return (
             <div>
                 <details className="group" open={isActive}>
@@ -269,20 +306,36 @@ function NavItemComponent({ item, pathname, badge = 0 }: { item: NavItem; pathna
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
                         </svg>
                     </summary>
-                    <ul className="mt-1 space-y-1 pl-11 pr-2 pb-2">
-                        {item.children.map((child) => (
-                            <PermissionGate key={child.href} permission={child.permission}>
-                                <li>
-                                    <Link
-                                        href={child.href}
-                                        className={`block rounded-md px-3 py-2 text-[13px] transition-all duration-200 hover:bg-slate-800 hover:text-white ${pathname === child.href || (child.href !== '/risks' && pathname.startsWith(child.href)) ? 'text-blue-400 font-medium bg-slate-800/50' : 'text-slate-400'}`}
-                                    >
-                                        {child.label}
-                                    </Link>
-                                </li>
-                            </PermissionGate>
-                        ))}
-                    </ul>
+                    {groups ? (
+                        <ul className="mt-1 space-y-1 pb-2 pl-6 pr-2">
+                            {groups.map(group => {
+                                const activeGroup = group.links.some(link => link.href === activeChild);
+                                return (
+                                    <li key={group.label}>
+                                        <details className="group/section" open={activeGroup}>
+                                            <summary className={`flex cursor-pointer list-none items-center justify-between gap-2 rounded-md px-3 py-2 text-[13px] font-medium hover:bg-slate-800 hover:text-white [&::-webkit-details-marker]:hidden ${activeGroup ? 'text-blue-300' : 'text-slate-400'}`}>
+                                                {group.label}
+                                                <svg className="h-3.5 w-3.5 shrink-0 transition-transform group-open/section:rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                                                </svg>
+                                            </summary>
+                                            <ul className="ml-3 space-y-1 border-l border-slate-800 pl-2">
+                                                {group.links.map(link => <SidebarLink key={link.href} link={link} active={activeChild === link.href} />)}
+                                            </ul>
+                                        </details>
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    ) : (
+                        <ul className="mt-1 space-y-1 pl-11 pr-2 pb-2">
+                            {children.map(link => (
+                                <PermissionGate key={link.href} permission={link.permission}>
+                                    <SidebarLink link={link} active={activeChild === link.href} />
+                                </PermissionGate>
+                            ))}
+                        </ul>
+                    )}
                 </details>
             </div>
         );
@@ -301,5 +354,19 @@ function NavItemComponent({ item, pathname, badge = 0 }: { item: NavItem; pathna
                 </span>
             )}
         </Link>
+    );
+}
+
+function SidebarLink({ link, active }: { link: NavLink; active: boolean }) {
+    return (
+        <li>
+            <Link
+                href={link.href}
+                aria-current={active ? 'page' : undefined}
+                className={`block rounded-md px-3 py-2 text-[13px] transition-all duration-200 hover:bg-slate-800 hover:text-white ${active ? 'bg-slate-800/50 font-medium text-blue-400' : 'text-slate-400'}`}
+            >
+                {link.label}
+            </Link>
+        </li>
     );
 }

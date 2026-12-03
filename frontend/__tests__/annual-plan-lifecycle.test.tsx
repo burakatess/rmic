@@ -12,9 +12,10 @@ describe('Yıllık plan yaşam döngüsü bileşenleri', () => {
     it('adım göstergesi: durum doğru adıma eşlenir; "Değişiklik İstendi" taslak adımına döner ve ayrıca işaretlenir', () => {
         expect(stepIndexOf('OPEN')).toBe(0);
         expect(stepIndexOf('CHANGES_REQUESTED')).toBe(0);
-        expect(stepIndexOf('PENDING_APPROVAL')).toBe(1);
-        expect(stepIndexOf('APPROVED')).toBe(2);
-        expect(stepIndexOf('APPLIED')).toBe(3);
+        expect(stepIndexOf('IN_REVIEW')).toBe(1); // 2026-12: İncelemede adımı
+        expect(stepIndexOf('PENDING_APPROVAL')).toBe(2);
+        expect(stepIndexOf('APPROVED')).toBe(3);
+        expect(stepIndexOf('APPLIED')).toBe(4);
         const { rerender } = render(<AnnualPlanStepper status="PENDING_APPROVAL" />);
         expect(screen.getByText('Onay Bekliyor').closest('li')).toHaveAttribute('aria-current', 'step');
         rerender(<AnnualPlanStepper status="CHANGES_REQUESTED" />);

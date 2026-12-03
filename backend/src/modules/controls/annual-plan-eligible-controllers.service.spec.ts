@@ -7,8 +7,9 @@ import { ControlScopeService } from './control-scope.service';
 import { controllerIneligibility } from '../../common/services/controller-eligibility';
 
 // Kontrolcü uygunluğu sabit rol listesiyle DEĞİL, ortak kuralla belirlenir:
-// aktiflik + işlem izni (birinci: control:test / test:execute, ikinci: control:approve)
-// + kontrolün birimi üzerinde kayıt kapsamı (kapsam uygulaması açıkken).
+// aktiflik + işlem izni (birinci: control:test / test:execute, ikinci: control:approve).
+// Kullanıcı kararı 2026-12: iç kontrol rollerindeki herkes her birimin kontrolüne seçilebilir;
+// direktörlük üyeliği şartı yok (atanan kişi kayıt kapsamında atama üzerinden işi görür).
 const user = (id: string, permissions: string[], dirs: string[] = []) => ({
     id, firstName: id, lastName: 'X', email: `${id}@x`, isActive: true,
     role: { permissions }, directorateMemberships: dirs.map(directorateId => ({ directorateId })),
@@ -57,9 +58,10 @@ describe('AnnualPlanService.getEligibleControllers — ortak uygunluk kuralı', 
         expect(await ids('secondController')).toEqual(['rcm', 'admin']);
     });
 
-    it('kayıt kapsamı açıkken birim kontrolcüsü yalnız kendi biriminin kontrolünde uygun; kurum geneli kapsamlılar her birimde', async () => {
+    it('kayıt kapsamı açıkken de iç kontrol izni olan herkes her birimin kontrolünde seçilebilir (direktörlük şartı yok)', async () => {
         enforced = true;
-        expect(await ids('assignee')).toEqual(['auditor', 'rcm', 'admin', 'unitTester']);
+        expect(await ids('assignee')).toEqual(['auditor', 'rcm', 'admin', 'iks', 'unitTester', 'otherUnitTester']);
+        expect(await ids('secondController')).toEqual(['rcm', 'admin']);
     });
 });
 
@@ -67,8 +69,10 @@ describe('controllerIneligibility', () => {
     it('pasif kullanıcı uygun değil', () => {
         expect(controllerIneligibility({ isActive: false, permissions: ['*'], directorateIds: [] }, 'assignee', 'd', false)).toBe('kullanıcı pasif');
     });
-    it('kapsam açıkken direktörlüğü olmayan kontrolde yalnız kurum geneli kapsamlı uygun', () => {
-        expect(controllerIneligibility({ isActive: true, permissions: ['control:test'], directorateIds: ['d'] }, 'assignee', null, true)).toMatch(/direktörlüğü yok/);
-        expect(controllerIneligibility({ isActive: true, permissions: ['control:test', 'scope:org'], directorateIds: [] }, 'assignee', null, true)).toBeNull();
+    it('kapsam açıkken direktörlük üyeliği aranmaz; işlem izni aranır', () => {
+        expect(controllerIneligibility({ isActive: true, permissions: ['control:test'], directorateIds: ['d'] }, 'assignee', null, true)).toBeNull();
+        expect(controllerIneligibility({ isActive: true, permissions: ['control:test'], directorateIds: [] }, 'assignee', 'baska-birim', true)).toBeNull();
+        expect(controllerIneligibility({ isActive: true, permissions: ['control:view'], directorateIds: ['d'] }, 'assignee', 'd', true)).toMatch(/test yürütme izni yok/);
+        expect(controllerIneligibility({ isActive: true, permissions: ['control:test'], directorateIds: [] }, 'secondController', 'd', true)).toMatch(/onay izni yok/);
     });
 });
