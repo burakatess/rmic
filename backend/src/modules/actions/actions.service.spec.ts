@@ -67,15 +67,23 @@ describe('ActionsService — nesne bazlı yetkilendirme + ortak domain delegasyo
         ).rejects.toThrow(ForbiddenException);
     });
 
-    it('AUDITEE kendi aksiyonunu tamamlayabilir', async () => {
-        prisma.action.findUnique.mockResolvedValue({ id: 'a-1', findingId: 'f-1', ownerId: 'auditee-1', status: 'BEKLIYOR' });
+    it('AUDITEE onaylı planlı kendi aksiyonunu tamamlayabilir', async () => {
+        prisma.action.findUnique.mockResolvedValue({ id: 'a-1', findingId: 'f-1', ownerId: 'auditee-1', status: 'BEKLIYOR', approvalState: 'ONAYLANDI' });
         prisma.action.update.mockResolvedValue({ id: 'a-1', status: 'COMPLETED' });
         await expect(service.complete('a-1', {}, 'auditee-1', 'AUDITEE')).resolves.toBeDefined();
         expect(prisma.action.update).toHaveBeenCalled();
     });
 
+    it('onaylanmamış (taslak / onay bekleyen) aksiyon planı tamamlanamaz', async () => {
+        for (const approvalState of ['TASLAK', 'ONAY_BEKLIYOR', 'REDDEDILDI']) {
+            prisma.action.findUnique.mockResolvedValue({ id: 'a-1', findingId: 'f-1', ownerId: 'auditee-1', status: 'BEKLIYOR', approvalState });
+            await expect(service.complete('a-1', {}, 'auditee-1', 'AUDITEE')).rejects.toThrow('Aksiyon planı henüz onaylanmadı');
+        }
+        expect(prisma.action.update).not.toHaveBeenCalled();
+    });
+
     it('kanıtlı tamamlama yalnız aksiyona bağlı kanıt kimlikleriyle başarılıdır', async () => {
-        prisma.action.findUnique.mockResolvedValue({ id: 'a-1', findingId: 'f-1', ownerId: 'auditee-1', status: 'DEVAM_EDIYOR' });
+        prisma.action.findUnique.mockResolvedValue({ id: 'a-1', findingId: 'f-1', ownerId: 'auditee-1', status: 'DEVAM_EDIYOR', approvalState: 'ONAYLANDI' });
         prisma.actionAttachment.count.mockResolvedValue(2);
         prisma.action.update.mockResolvedValue({ id: 'a-1', status: 'COMPLETED' });
         await service.complete('a-1', { evidenceIds: ['ev-1', 'ev-2'] }, 'auditee-1', 'AUDITEE');
@@ -84,7 +92,7 @@ describe('ActionsService — nesne bazlı yetkilendirme + ortak domain delegasyo
     });
 
     it('başka kayda ait veya erişilemeyen kanıt bağlanamaz', async () => {
-        prisma.action.findUnique.mockResolvedValue({ id: 'a-1', findingId: 'f-1', ownerId: 'auditee-1', status: 'DEVAM_EDIYOR' });
+        prisma.action.findUnique.mockResolvedValue({ id: 'a-1', findingId: 'f-1', ownerId: 'auditee-1', status: 'DEVAM_EDIYOR', approvalState: 'ONAYLANDI' });
         prisma.actionAttachment.count.mockResolvedValue(1);
         await expect(service.complete('a-1', { evidenceIds: ['ev-1', 'other-action-evidence'] }, 'auditee-1', 'AUDITEE')).rejects.toThrow(BadRequestException);
         expect(prisma.action.update).not.toHaveBeenCalled();

@@ -10,6 +10,7 @@ import { personFieldWhere } from '../../common/util/person-filter';
 import { logTransition, followUpStage, type WorkflowAction } from '../../common/workflow/workflow-stages';
 import { parsePaging, safeOrderBy } from '../../common/util/list-query';
 import { nextManualActionNo } from '../../common/util/sequential-id';
+import { effectiveRoleName, roleNameIn } from '../../common/roles/effective-role';
 
 // Takip değerlendirmesini onaylayabilecek roller (ikinci kontrolcü) — mutabakat
 // onayıyla aynı yetki seviyesi (bkz. audits.controller.ts::mutabakatOnayla).
@@ -43,6 +44,35 @@ export function assertFindingEditable(f: { status: string; workflowStatus?: stri
 // Prisma client VEYA transaction client — yardımcı metotlar ikisini de kabul eder
 // (onay zinciri tek transaction içinde aynı tx istemcisini kullanır, Madde 1).
 type PrismaLike = PrismaService | Prisma.TransactionClient;
+
+/** Bugünün tarihi (YYYY-MM-DD, İstanbul saati) — termin karşılaştırmasında saat farkı yanıltmasın. */
+function todayYmd(): string {
+    return new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
+}
+/** Yeni/değişen aksiyon termini bugünden önce olamaz (mevcut gecikmiş aksiyonların termini değişmedikçe dokunulmaz). */
+export function assertDueDateNotPast(dueDate: string | Date, label = 'Aksiyon termini') {
+    const ymd = (dueDate instanceof Date ? dueDate.toISOString() : String(dueDate)).slice(0, 10);
+    if (ymd < todayYmd()) throw new BadRequestException(`${label} bugünden önce olamaz.`);
+}
+
+/**
+ * Bulgu mutabakat geçişlerinin denetim izi olay adı — SIEM kuralı yazılabilsin diye açık ve stabil
+ * (CLAUDE.md "SIEM & İzlenebilirlik"). Tanımsız geçiş genel UPDATE olarak kalır.
+ */
+export function findingWorkflowAuditAction(from: string, to: string): string {
+    if (from === 'TASLAK' && to === 'MUTABAKATA_GONDERILDI') return 'FINDING_RECONCILIATION_SUBMIT';
+    if (to === 'IC_KONTROL_ONAYINA_GONDERILDI') return 'FINDING_RECONCILIATION_RESPONSE';
+    if (to === 'MUTABAKAT_YAPILDI') return 'FINDING_RECONCILIATION_APPROVE';
+    if (from === 'IC_KONTROL_ONAYINA_GONDERILDI' && to === 'MUTABAKATA_GONDERILDI') return 'FINDING_RECONCILIATION_RETURN';
+    return 'UPDATE';
+}
+
+/** Aksiyon sorumlusu var olmalı ve aktif olmalı (pasif/silinmiş kullanıcıya iş atanmaz). */
+async function assertActiveOwner(db: { user: { findUnique: (a: any) => Promise<any> } }, ownerId: string, label = 'aksiyon sorumlusu') {
+    const u = await db.user.findUnique({ where: { id: ownerId }, select: { id: true, isActive: true, deletedAt: true } });
+    if (!u || u.deletedAt) throw new BadRequestException(`Geçersiz kullanıcı: ${label} bulunamadı`);
+    if (!u.isActive) throw new BadRequestException(`Seçilen ${label} pasif bir kullanıcı; aktif bir kullanıcı seçin.`);
+}
 
 @Injectable()
 export class AuditsService {
@@ -385,8 +415,7 @@ export class AuditsService {
         if (actions && Array.isArray(actions)) {
             for (const act of actions) {
                 if (act.ownerId) {
-                    const ownerExists = await this.prisma.user.findUnique({ where: { id: act.ownerId }, select: { id: true } });
-                    if (!ownerExists) throw new BadRequestException('Geçersiz kullanıcı: aksiyon sorumlusu bulunamadı');
+                    await assertActiveOwner(this.prisma, act.ownerId);
                 }
             }
         }
@@ -802,7 +831,7 @@ export class AuditsService {
             await tx.auditLog.create({
                 data: {
                     userId,
-                    action: 'UPDATE',
+                    action: findingWorkflowAuditAction(from, newStatus),
                     entityType: 'Finding',
                     entityId: id,
                     newValue: { workflowStatus: newStatus, previousWorkflowStatus: from, ...extraData } as Prisma.InputJsonValue,
@@ -1244,8 +1273,8 @@ export class AuditsService {
             if (secondControllerId === assignment.assigneeId) {
                 throw new BadRequestException('Birinci kontrolcü aynı takibin ikinci kontrolcüsü olamaz.');
             }
-            const sc = await this.prisma.user.findUnique({ where: { id: secondControllerId }, select: { isActive: true, role: { select: { name: true } } } });
-            if (!sc || !sc.isActive || !FOLLOWUP_APPROVER_ROLES.has(normalizeRole(sc.role?.name))) {
+            const sc = await this.prisma.user.findUnique({ where: { id: secondControllerId }, select: { isActive: true, role: { select: { name: true, baseRole: true } } } });
+            if (!sc || !sc.isActive || !FOLLOWUP_APPROVER_ROLES.has(normalizeRole(effectiveRoleName(sc.role)))) {
                 throw new BadRequestException('Seçilen ikinci kontrolcü aktif değil veya takip onayı verme yetkisine sahip değil.');
             }
         }
@@ -1449,8 +1478,7 @@ export class AuditsService {
             if (!directorateExists) throw new BadRequestException('Geçersiz birim: seçilen sorumlu birim bulunamadı');
             const ownerId = (typeof src?.ownerId === 'string' && src.ownerId) || followUp.action?.ownerId || '';
             if (!ownerId) throw new BadRequestException('Yeni aksiyon için sorumlu kişi belirlenemedi; bir sorumlu seçin.');
-            const ownerExists = await this.prisma.user.findUnique({ where: { id: ownerId }, select: { id: true } });
-            if (!ownerExists) throw new BadRequestException('Geçersiz kullanıcı: yeni aksiyon sorumlusu bulunamadı');
+            await assertActiveOwner(this.prisma, ownerId, 'yeni aksiyon sorumlusu');
             effectiveNewAction = {
                 description, directorateId, ownerId, dueDate: dueDateRaw,
                 notes: typeof src?.notes === 'string' && src.notes.trim() ? src.notes.trim() : undefined,
@@ -1782,13 +1810,13 @@ export class AuditsService {
         }
 
         const target = await this.prisma.user.findUnique({
-            where: { id: body.secondControllerId }, select: { id: true, isActive: true, role: { select: { name: true } } },
+            where: { id: body.secondControllerId }, select: { id: true, isActive: true, role: { select: { name: true, baseRole: true } } },
         });
         if (!target || !target.isActive) {
             throw new BadRequestException('Hedef kullanıcı bulunamadı veya aktif değil.');
         }
         // Onaylayamayacak biri atanırsa takip çıkmaza girer.
-        if (!FOLLOWUP_APPROVER_ROLES.has(normalizeRole(target.role?.name))) {
+        if (!FOLLOWUP_APPROVER_ROLES.has(normalizeRole(effectiveRoleName(target.role)))) {
             throw new BadRequestException('Seçilen kullanıcı takip onayı verme yetkisine sahip değil; ikinci kontrolcü olamaz.');
         }
         if (followUp.evaluatorId && followUp.evaluatorId === body.secondControllerId) {
@@ -1843,7 +1871,7 @@ export class AuditsService {
         const followUp = await this.prisma.findingFollowUp.findFirst({ where: { id: followUpId, findingId }, select: { secondControllerId: true } });
         if (!followUp) throw new NotFoundException('Takip çalışması bulunamadı');
         const users = await this.prisma.user.findMany({
-            where: { isActive: true, role: { name: { in: [...FOLLOWUP_EVALUATOR_ROLES] } }, ...(followUp.secondControllerId ? { id: { not: followUp.secondControllerId } } : {}) },
+            where: { isActive: true, role: roleNameIn([...FOLLOWUP_EVALUATOR_ROLES]), ...(followUp.secondControllerId ? { id: { not: followUp.secondControllerId } } : {}) },
             select: { id: true, firstName: true, lastName: true, department: true },
             orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }],
         });
@@ -1876,10 +1904,10 @@ export class AuditsService {
             throw new BadRequestException('İkinci kontrolcü aynı takibin birinci kontrolcüsü olamaz.');
         }
         const target = await this.prisma.user.findUnique({
-            where: { id: body.assigneeId }, select: { isActive: true, role: { select: { name: true } } },
+            where: { id: body.assigneeId }, select: { isActive: true, role: { select: { name: true, baseRole: true } } },
         });
         if (!target || !target.isActive) throw new BadRequestException('Hedef kullanıcı bulunamadı veya aktif değil.');
-        if (!FOLLOWUP_EVALUATOR_ROLES.has(normalizeRole(target.role?.name))) {
+        if (!FOLLOWUP_EVALUATOR_ROLES.has(normalizeRole(effectiveRoleName(target.role)))) {
             throw new BadRequestException('Seçilen kullanıcı takip değerlendirmesi yapma yetkisine sahip değil.');
         }
 
@@ -2028,8 +2056,7 @@ export class AuditsService {
             );
 
             if (data.ownerId) {
-                const ownerExists = await tx.user.findUnique({ where: { id: data.ownerId }, select: { id: true } });
-                if (!ownerExists) throw new BadRequestException('Geçersiz kullanıcı: aksiyon sorumlusu bulunamadı');
+                await assertActiveOwner(tx, data.ownerId);
             }
             let directorateName: string | null = null;
             if (data.directorateId) {
@@ -2040,6 +2067,7 @@ export class AuditsService {
             if (!data.dueDate || isNaN(new Date(data.dueDate).getTime())) {
                 throw new BadRequestException('Geçerli bir termin (dueDate) zorunludur.');
             }
+            assertDueDateNotPast(data.dueDate);
             const dueDate = new Date(data.dueDate);
 
             const action = await tx.action.create({
@@ -2089,8 +2117,8 @@ export class AuditsService {
             if (!data.firstControllerId || !data.secondControllerId) throw new BadRequestException('Manuel aksiyon planında 1. ve 2. kontrolcü seçilmelidir.');
             const controllers = await this.resolveControllerPair({ first: data.firstControllerId, second: data.secondControllerId }, { first: null, second: null }, tx, true);
             if (!controllers.first || !controllers.second) throw new BadRequestException('Manuel aksiyon planında 1. ve 2. kontrolcü seçilmelidir.');
-            const owner = await tx.user.findUnique({ where: { id: data.ownerId }, select: { id: true } });
-            if (!owner) throw new BadRequestException('Geçersiz kullanıcı: aksiyon sorumlusu bulunamadı');
+            if (!data.ownerId) throw new BadRequestException('Geçersiz kullanıcı: aksiyon sorumlusu bulunamadı');
+            await assertActiveOwner(tx, data.ownerId);
             let directorateName: string | null = null;
             if (data.directorateId) {
                 const dir = await tx.directorate.findUnique({ where: { id: data.directorateId }, select: { id: true, name: true } });
@@ -2100,6 +2128,7 @@ export class AuditsService {
             if (data.riskId && !(await tx.risk.findUnique({ where: { id: data.riskId }, select: { id: true } }))) throw new BadRequestException('Geçersiz risk: seçilen risk bulunamadı');
             if (data.controlId && !(await tx.control.findUnique({ where: { id: data.controlId }, select: { id: true } }))) throw new BadRequestException('Geçersiz kontrol: seçilen kontrol bulunamadı');
             if (!data.dueDate || isNaN(new Date(data.dueDate).getTime())) throw new BadRequestException('Geçerli bir hedef tarih (dueDate) zorunludur.');
+            assertDueDateNotPast(data.dueDate, 'Hedef tarih');
             const status = data.status === 'DEVAM_EDIYOR' ? 'DEVAM_EDIYOR' : 'BEKLIYOR';
             const dueDate = new Date(data.dueDate);
             const action = await tx.action.create({
@@ -2222,6 +2251,7 @@ export class AuditsService {
             (data.dueDate !== undefined && !opts.extension && new Date(data.dueDate).getTime() !== action.dueDate.getTime()) ||
             data.firstControllerId !== undefined || data.secondControllerId !== undefined;
         if (action.deletedAt || action.status === 'IPTAL') throw new ConflictException('Silinmiş veya iptal edilmiş aksiyon düzenlenemez.');
+        if (data.dueDate !== undefined && new Date(data.dueDate).getTime() !== action.dueDate.getTime()) assertDueDateNotPast(data.dueDate);
         if (action.deletionRequestedAt) throw new ConflictException('Silme onayı bekleyen aksiyon düzenlenemez.');
         // Bulgu ekranındaki düzenleme (birinci kontrolcü) her zaman maker-checker'a tabidir; aksiyon
         // sorumlusunun ilerleme güncellemesi (progress) yalnız tanım değiştirirse.
@@ -2247,9 +2277,8 @@ export class AuditsService {
                 );
             }
         }
-        if (data.ownerId) {
-            const ownerExists = await this.prisma.user.findUnique({ where: { id: data.ownerId }, select: { id: true } });
-            if (!ownerExists) throw new BadRequestException('Geçersiz kullanıcı: aksiyon sorumlusu bulunamadı');
+        if (data.ownerId && data.ownerId !== action.ownerId) {
+            await assertActiveOwner(this.prisma, data.ownerId);
         }
 
         return this.prisma.$transaction(async (tx) => {
@@ -2319,8 +2348,8 @@ export class AuditsService {
             }
         }
         if (second) {
-            const u = await db.user.findUnique({ where: { id: second }, select: { isActive: true, role: { select: { name: true } } } });
-            const eligible = !!u && u.isActive && FOLLOWUP_APPROVER_ROLES.has(normalizeRole(u.role?.name));
+            const u = await db.user.findUnique({ where: { id: second }, select: { isActive: true, role: { select: { name: true, baseRole: true } } } });
+            const eligible = !!u && u.isActive && FOLLOWUP_APPROVER_ROLES.has(normalizeRole(effectiveRoleName(u.role)));
             if (!eligible) {
                 if (secondGiven || strict) throw new BadRequestException('Geçersiz ikinci kontrolcü: kullanıcı aktif değil veya onay yetkisine sahip değil.');
                 second = null;

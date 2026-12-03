@@ -263,6 +263,11 @@ export class ActionsService {
         if (action.status === 'KAPATILDI' || action.status === 'CLOSED') {
             throw new BadRequestException('Onaylı biçimde kapatılmış aksiyon yeniden tamamlanamaz.');
         }
+        if (action.status === 'IPTAL') throw new BadRequestException('İptal edilmiş aksiyon tamamlanamaz.');
+        // Aksiyon planı 2. kontrolcü onayından geçmeden uygulanmış sayılamaz (arayüz canComplete ile aynı kural).
+        if (action.approvalState !== 'ONAYLANDI') {
+            throw new BadRequestException('Aksiyon planı henüz onaylanmadı; önce onaya gönderilip onaylanmalı, sonra tamamlanabilir.');
+        }
         const evidenceIds = data.evidenceIds ?? [];
         // "Tamamlandı" — ONAYLI KAPANIŞ DEĞİL. Bulgu kapanışı yalnızca takip
         // onayından geçer (checkAndCloseFindinIfAllActionsClosed KAPATILDI arar).
@@ -283,9 +288,13 @@ export class ActionsService {
 
     async extend(id: string, data: { newDueDate: string; reason: string }, userId: string, role?: string) {
         const action = await this.loadActionForMutation(id, userId, role);
-        if (!data.reason) throw new BadRequestException('Extension reason is mandatory');
+        if (!data.reason) throw new BadRequestException('Termin uzatma gerekçesi zorunludur.');
         if (!data.newDueDate || isNaN(new Date(data.newDueDate).getTime())) {
             throw new BadRequestException('Geçerli bir yeni termin (newDueDate) zorunludur.');
+        }
+        // Uzatma terimi ileri taşımadır: yeni termin mevcut terminden sonra olmalı (geriye çekme tanım değişikliğidir).
+        if (action.dueDate && String(data.newDueDate).slice(0, 10) <= action.dueDate.toISOString().slice(0, 10)) {
+            throw new BadRequestException('Yeni termin mevcut terminden sonra olmalıdır.');
         }
 
         // ORTAK domain servisi — termin değişimi takip planını ve bulgu hedef

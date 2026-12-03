@@ -3,6 +3,7 @@ import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../../prisma';
+import { effectiveRoleName } from '../../../common/roles/effective-role';
 
 export interface JwtPayload {
     sub: string;
@@ -38,7 +39,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
             email: user.email,
             firstName: user.firstName,
             lastName: user.lastName,
-            role: user.role.name,
+            // Rol adına bakan kurallar özel rolü temel rolü gibi görür; asıl rol adı roleName'de.
+            role: effectiveRoleName(user.role),
+            roleName: user.role.name,
             permissions: user.role.permissions,
         };
     }

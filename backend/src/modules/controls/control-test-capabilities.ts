@@ -24,14 +24,16 @@ export function controlTestCapabilities(
     const canApprovePerm = matchesPermission(perms, 'control:approve');
     const isChecker = !!test.secondControllerId && test.secondControllerId === actor.id;
     const isAdmin = actor.role === 'SYSTEM_ADMIN';
+    // Yürütme yalnız atanmış kontrolcüye (atanmamış testi başlatan kişi kontrolcü olur).
+    const isExecutor = canExecute && !isChecker && (!test.assigneeId || test.assigneeId === actor.id);
     // approveTest/returnTest: ikinci kontrolcü atanmışsa yalnız o kişi veya admin; testi
     // yapan kendi onayını veremez (admin dahil).
     const reviewer = canApprovePerm && test.status === 'TAMAMLANDI'
         && (!test.secondControllerId || isChecker || isAdmin);
     return {
-        canStart: canExecute && test.status === 'BEKLIYOR' && !isChecker,
-        canEditContent: canExecute && EDITABLE.has(test.status ?? '') && !isChecker,
-        canComplete: canExecute && (test.status === 'DEVAM_EDIYOR' || test.status === 'GERI_GONDERILDI') && !isChecker,
+        canStart: isExecutor && test.status === 'BEKLIYOR',
+        canEditContent: isExecutor && EDITABLE.has(test.status ?? ''),
+        canComplete: isExecutor && (test.status === 'DEVAM_EDIYOR' || test.status === 'GERI_GONDERILDI'),
         canApprove: reviewer && test.assigneeId !== actor.id,
         canReturn: reviewer,
     };

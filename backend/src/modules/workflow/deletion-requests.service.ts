@@ -7,6 +7,7 @@ import { ControlScopeService } from '../controls/control-scope.service';
 import { AuditsService } from '../audits/audits.service';
 import { findingStage, logTransition, periodControlStage, testStage } from '../../common/workflow/workflow-stages';
 import { EXEC_ROLES, MANAGER_ROLES } from './workflow-roles';
+import { effectiveRoleName, roleNameIn } from '../../common/roles/effective-role';
 
 export type DeletionEntity = 'CONTROL' | 'CONTROL_TEST' | 'PERIOD_CONTROL' | 'FINDING' | 'ACTION' | 'FOLLOW_UP' | RiskDeletionEntity;
 /** Risk Yönetimi kayıtları: Risk Envanteri (risk), Kontrol Alanı (risk kontrolü), Aksiyon Tablosu (risk aksiyonu). */
@@ -92,11 +93,11 @@ export class DeletionRequestsService {
     /** Silme talebine (ve yönetici kararlı onaylara) karar verebilecek kişiler: aktif yöneticiler, talep eden hariç. */
     async approversFor(excludeUserId?: string | null): Promise<Array<{ id: string; name: string; role: string }>> {
         const rows = await this.prisma.user.findMany({
-            where: { isActive: true, role: { name: { in: [...MANAGER_ROLES] } }, ...(excludeUserId ? { id: { not: excludeUserId } } : {}) },
-            select: { id: true, firstName: true, lastName: true, role: { select: { name: true } } },
+            where: { isActive: true, role: roleNameIn([...MANAGER_ROLES]), ...(excludeUserId ? { id: { not: excludeUserId } } : {}) },
+            select: { id: true, firstName: true, lastName: true, role: { select: { name: true, baseRole: true } } },
             orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }],
         });
-        return rows.map(u => ({ id: u.id, name: `${u.firstName} ${u.lastName}`.trim(), role: u.role?.name ?? '' }));
+        return rows.map(u => ({ id: u.id, name: `${u.firstName} ${u.lastName}`.trim(), role: effectiveRoleName(u.role) }));
     }
 
     /**

@@ -18,7 +18,10 @@ interface User {
   department?: string;
   role: {
     id: string;
+    /** Rol adına bakan kontroller için ETKİN rol: özel rolde temel rol (backend JWT ile aynı). */
     name: string;
+    /** Görünen ad (özel rolde kullanıcının verdiği ad). */
+    label?: string;
     permissions: string[];
   };
 }
@@ -68,7 +71,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           department: data.department,
           role: {
             id: data.role?.id || '',
-            name: data.role?.name || 'VIEWER',
+            name: data.role?.baseRole || data.role?.name || '',
+            label: data.role?.isSystem === false ? (data.role?.description ?? undefined) : undefined,
             permissions: Array.isArray(data.role?.permissions) ? data.role.permissions : [],
           },
         });
@@ -106,7 +110,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       department: profile.department,
       role: {
         id: profile.role?.id || '',
-        name: profile.role?.name || 'VIEWER',
+        name: profile.role?.baseRole || profile.role?.name || '',
+        label: profile.role?.isSystem === false ? (profile.role?.description ?? undefined) : undefined,
         permissions: Array.isArray(profile.role?.permissions) ? profile.role.permissions : [],
       },
     });
@@ -123,7 +128,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       department: profile.department,
       role: {
         id: profile.role?.id || '',
-        name: profile.role?.name || 'VIEWER',
+        name: profile.role?.baseRole || profile.role?.name || '',
+        label: profile.role?.isSystem === false ? (profile.role?.description ?? undefined) : undefined,
         permissions: Array.isArray(profile.role?.permissions) ? profile.role.permissions : [],
       },
     });

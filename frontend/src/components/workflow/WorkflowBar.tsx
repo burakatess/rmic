@@ -106,7 +106,8 @@ export function WorkflowBar({ type, id, onChanged, compact = false, refreshKey }
                             onClick={() => {
                                 if (a.needsReason) { setReason(''); setPending({ action: a.action, label: a.label }); }
                                 else if (a.action === 'WITHDRAW') { setReason(''); setPending({ action: a.action, label: a.label, optionalNote: true }); }
-                                else if ((type === 'FINDING' && a.action === 'APPROVE') || a.action === 'COMPLETE') setPending({ action: a.action, label: a.label, confirmOnly: true });
+                                // Her onay geri dönüşü önemli bir karardır: tür fark etmeksizin teyit penceresi (yanlışlıkla tek tık onay olmaz).
+                                else if (a.action === 'APPROVE' || a.action === 'COMPLETE') setPending({ action: a.action, label: a.label, confirmOnly: true });
                                 else run(a.action);
                             }}>
                             {a.label}
@@ -169,7 +170,12 @@ export function WorkflowBar({ type, id, onChanged, compact = false, refreshKey }
                 : pending?.confirmOnly && pending.action === 'COMPLETE'
                 ? (approvers.length ? `Kayıt ${approverText} onayına gönderilecek. Karar verilene kadar düzenlenemez; gerekirse "Onaydan geri çek" ile geri alabilirsiniz.` : 'Onaylayıcı atanmamış; kayıt onaya gönderilemeyebilir.')
                 : pending?.confirmOnly
-                ? 'Bulgu kapatılacak ve kapanış tarihi bugün olarak yazılacak. Gerekirse "Önceki aşamaya geri al" ile yeniden değerlendirmeye alınabilir.'
+                ? ({
+                    FINDING: 'Bulgu kapatılacak ve kapanış tarihi bugün olarak yazılacak. Gerekirse "Önceki aşamaya geri al" ile yeniden değerlendirmeye alınabilir.',
+                    CONTROL_TEST: 'Test nihai olarak onaylanacak: sonuç ve kanıtlar kilitlenir, kontrolün etkinlik durumu güncellenir. Gerekirse yönetici "Önceki aşamaya geri al" ile geri alabilir.',
+                    FOLLOW_UP: 'Takip değerlendirmesi onaylanacak; sonuca göre aksiyon kapanır, termini ertelenir veya yeni aksiyon açılır. Gerekirse yönetici geri alabilir.',
+                    ACTION: 'Aksiyon planı onaylanacak; hedef tarihte takip çalışması oluşur.',
+                } as Record<string, string>)[type] ?? 'Kayıt onaylanacak ve durum geçmişine yazılacak.'
                 : pending?.action === 'COMPLETE' && type === 'FINDING'
                 ? `Kapanış değerlendirmenizi yazın. Karar verecek: ${state.checker?.name ?? 'atanmış 2. kontrolcü'} (veya yönetici rolündeki kişiler). Durum geçmişine yazılır.`
                 : pending?.action === 'CANCEL' ? 'Kayıt silinmez; yönetici (talep eden hariç) onaylarsa silinir. Gerekçe zorunludur.'

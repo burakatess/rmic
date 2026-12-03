@@ -21,15 +21,17 @@ import { RefreshApplyDto } from '../../common/dto/misc-bodies.dto';
 // Ürün kararı (2026-11-16): Risk Simülasyonu, Risk Yönetimi modülünü (risk:view) gören herkese
 // açıktır — görüntüleme, oluşturma, düzenleme, kaydetme ve silme dahil; kayıtlı simülasyonları
 // herkes görür. Bu nedenle CLAUDE.md'deki "yazma/silme için @Roles" kuralı bu uçlarda bilinçli
-// olarak uygulanmaz; erişim izinle (risk:sim:* veya risk:view) denetlenir. Envantere aktarma
-// gerçek envantere yazdığı için rol + risk:sim:transfer ile kısıtlı kalır.
+// olarak uygulanmaz; erişim izinle (risk:sim:* veya risk:view) denetlenir.
+// Envantere aktarma (onay/ret/doğrudan aktarım) yalnız `risk:sim:transfer` İZNİYLE denetlenir — rol adı
+// listesi BİLİNÇLİ olarak kaldırıldı (2026-11-30): Rol Yönetimi'nde bu izni alan rol gerçekten onaylayabilmeli;
+// önceden izin verilen ama rol listesinde olmayan kullanıcı "yetkili görünüp" 403 alıyordu. Talep eden kendi
+// talebini onaylayamaz kuralı servis katmanında ayrıca uygulanır (görevler ayrılığı).
 const SIM = {
     view: () => RequireAnyPermission('risk:sim:view', 'risk:view'),
     create: () => RequireAnyPermission('risk:sim:create', 'risk:view'),
     edit: () => RequireAnyPermission('risk:sim:edit', 'risk:view'),
     delete: () => RequireAnyPermission('risk:sim:delete', 'risk:view'),
 };
-const TRANSFER_ROLES = ['SYSTEM_ADMIN', 'RISK_CONTROL_MANAGER'];
 
 @ApiTags('Risk Simulation')
 @ApiBearerAuth('JWT-Auth')
@@ -113,14 +115,12 @@ export class RiskSimulationController {
     }
 
     @Post('transfer-requests/:rid/approve')
-    @Roles(...TRANSFER_ROLES)
     @RequirePermissions('risk:sim:transfer')
     approveTransferRequest(@Param('rid') rid: string, @Body() dto: TransferDecisionDto, @CurrentUser('id') userId: string) {
         return this.workspaceTransfer.approve(rid, dto.note, userId);
     }
 
     @Post('transfer-requests/:rid/reject')
-    @Roles(...TRANSFER_ROLES)
     @RequirePermissions('risk:sim:transfer')
     rejectTransferRequest(@Param('rid') rid: string, @Body() dto: TransferDecisionDto, @CurrentUser('id') userId: string) {
         return this.workspaceTransfer.reject(rid, dto.note, userId);
@@ -335,14 +335,12 @@ export class RiskSimulationController {
     // ── Aktarım (envantere) ──
 
     @Post('scenarios/:sid/transfer/preview')
-    @Roles(...TRANSFER_ROLES)
     @RequirePermissions('risk:sim:transfer')
     previewTransfer(@Param('sid') sid: string) {
         return this.transferService.preview(sid);
     }
 
     @Post('scenarios/:sid/transfer')
-    @Roles(...TRANSFER_ROLES)
     @RequirePermissions('risk:sim:transfer')
     applyTransfer(@Param('sid') sid: string, @Body() dto: TransferDto, @CurrentUser('id') userId: string) {
         return this.transferService.apply(sid, dto, userId);

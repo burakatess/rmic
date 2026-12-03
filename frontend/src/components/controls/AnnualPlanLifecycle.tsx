@@ -60,9 +60,11 @@ export function AnnualPlanStepper({ status }: { status: Status }) {
 }
 
 /** Karar notu penceresi: `window.prompt` yerine. Ret/geri açma için gerekçe zorunlu, onay için isteğe bağlı. */
-export function PlanDecisionDialog({ mode, busy, onCancel, onSubmit }: {
+export function PlanDecisionDialog({ mode, busy, onCancel, onSubmit, isSubmitter = false }: {
     mode: 'approve' | 'request-changes' | 'reopen' | null;
     busy: boolean;
+    /** Planı gönderen kişi: "değişiklik iste" onun için onaydan geri çekmektir. */
+    isSubmitter?: boolean;
     onCancel: () => void;
     onSubmit: (note: string) => void;
 }) {
@@ -70,9 +72,11 @@ export function PlanDecisionDialog({ mode, busy, onCancel, onSubmit }: {
     useEffect(() => { if (mode) setNote(''); }, [mode]);
     const required = mode !== 'approve';
     const trimmed = note.trim();
-    const title = mode === 'approve' ? 'Planı Onayla' : mode === 'reopen' ? 'Onayı Geri Aç' : 'Değişiklik İste';
+    const title = mode === 'approve' ? 'Planı Onayla' : mode === 'reopen' ? 'Onayı Geri Aç' : isSubmitter ? 'Onaydan Geri Çek' : 'Değişiklik İste';
     const hint = mode === 'approve'
         ? 'İsteğe bağlı karar notu — karar geçmişinde görünür.'
+        : mode === 'request-changes' && isSubmitter
+        ? 'Plan onay kuyruğundan çekilir ve yeniden düzenlenebilir hale gelir. Gerekçe zorunludur; karar geçmişine yazılır.'
         : 'Gerekçe zorunludur; planı hazırlayan kişiye ve karar geçmişine yansır.';
     return (
         <Modal

@@ -129,6 +129,8 @@ export interface AnnualPlanPreview {
     conflicts: AnnualPlanConflict[];
     missingSchedule: { controlId: string; controlCode: string; name: string }[];
     assignmentBlocked: { controlId: string; controlCode: string; name: string }[];
+    /** Uyarı: kapsama alınıyor ama bu yıl kalan dönemi olmadığı için görev oluşmayacak. */
+    noUpcomingTasks?: { controlId: string; controlCode: string; name: string; frequency: string }[];
     taskSummary: { toCreate: number; toCancel: number; protectedCount: number };
     blocked: boolean;
 }

@@ -3,10 +3,10 @@
 import { useState, useEffect, useCallback, use } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import api from '@/lib/api';
+import api, { ApiError } from '@/lib/api';
 import {
     DetailShell, DetailHeader, DetailSection, StatusBadge, Button, Field, FieldGrid,
-    LoadingState, EmptyState, ConfirmDialog,
+    LoadingState, EmptyState, ConfirmDialog, Modal,
 } from '@/components/ui';
 import { classifyLoadError, type LoadError } from '@/lib/load-error';
 import { useToast } from '@/components/ui/Toast';
@@ -46,6 +46,11 @@ export default function ActionDetailPage({ params }: { params: Promise<{ id: str
     const [editOpen, setEditOpen] = useState(false);
     const [completeOpen, setCompleteOpen] = useState(false);
     const [completing, setCompleting] = useState(false);
+    // Termin uzatma (aksiyon sahibi / denetçi): gerekçe zorunlu; takip planı ve bulgu hedef tarihi birlikte taşınır.
+    const [extendOpen, setExtendOpen] = useState(false);
+    const [extendDate, setExtendDate] = useState('');
+    const [extendReason, setExtendReason] = useState('');
+    const [extending, setExtending] = useState(false);
 
     const load = useCallback(async () => {
         setLoading(true);
@@ -90,8 +95,24 @@ export default function ActionDetailPage({ params }: { params: Promise<{ id: str
     const statusCfg = statusLabels[action.status] ?? { label: action.status, variant: 'neutral' as const };
     const overdue = action.isOverdue === true; // sunucu kararı (tek kaynak)
     // Yetenekler backend'den (finding-capabilities.ts): rol + kapsam + sahiplik + durum.
-    const caps: { canEdit?: boolean; canComplete?: boolean } = action.capabilities ?? {};
+    const caps: { canEdit?: boolean; canComplete?: boolean; canExtend?: boolean } = action.capabilities ?? {};
     const canComplete = !!caps.canComplete;
+    const todayYmd = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
+    const currentDueYmd = action.dueDate ? String(action.dueDate).slice(0, 10) : '';
+
+    const handleExtend = async () => {
+        setExtending(true);
+        try {
+            await api.request(`/actions/${action.id}/extend`, { method: 'POST', body: { newDueDate: extendDate, reason: extendReason.trim() } });
+            success('Termin uzatıldı', 'Aksiyon termini, takip planı ve bulgu hedef tarihi güncellendi.');
+            setExtendOpen(false); setExtendDate(''); setExtendReason('');
+            await load();
+        } catch (err) {
+            showError('Termin uzatılamadı', err instanceof ApiError || err instanceof Error ? err.message : 'Termin uzatılamadı.');
+        } finally {
+            setExtending(false);
+        }
+    };
 
     const handleComplete = async () => {
         setCompleting(true);
@@ -138,6 +159,7 @@ export default function ActionDetailPage({ params }: { params: Promise<{ id: str
                 }
                 actions={
                     <div className="flex items-center gap-2">
+                        {caps.canExtend && <Button variant="outline" size="sm" onClick={() => setExtendOpen(true)}>Termin Uzat</Button>}
                         {canComplete && <Button variant="success" size="sm" onClick={() => setCompleteOpen(true)}>Aksiyonu Tamamla</Button>}
                         {caps.canEdit && (
                             <Button variant="primary" size="sm" onClick={() => setEditOpen(true)}
@@ -234,6 +256,28 @@ export default function ActionDetailPage({ params }: { params: Promise<{ id: str
                 loading={completing}
                 variant="warning"
             />
+            <Modal open={extendOpen} onClose={() => setExtendOpen(false)} size="md" title="Termin Uzat"
+                description={`Mevcut termin: ${fmt(action.dueDate)}. Yeni termin bugünden ve mevcut terminden sonra olmalıdır.`}
+                footer={<div className="flex w-full justify-end gap-2">
+                    <Button variant="secondary" onClick={() => setExtendOpen(false)} disabled={extending}>Vazgeç</Button>
+                    <Button variant="primary" onClick={handleExtend} loading={extending}
+                        disabled={!extendDate || extendReason.trim().length < 5 || extendDate < todayYmd || (!!currentDueYmd && extendDate <= currentDueYmd)}>
+                        Termini Uzat
+                    </Button>
+                </div>}>
+                <div className="space-y-4">
+                    <div>
+                        <label htmlFor="extend-date" className="mb-1 block text-sm font-medium text-slate-700">Yeni termin</label>
+                        <input id="extend-date" type="date" min={currentDueYmd > todayYmd ? currentDueYmd : todayYmd} value={extendDate}
+                            onChange={e => setExtendDate(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                    </div>
+                    <div>
+                        <label htmlFor="extend-reason" className="mb-1 block text-sm font-medium text-slate-700">Gerekçe</label>
+                        <textarea id="extend-reason" rows={3} maxLength={2000} value={extendReason} onChange={e => setExtendReason(e.target.value)}
+                            placeholder="Uzatma gerekçesi (zorunlu)" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                    </div>
+                </div>
+            </Modal>
         </DetailShell>
     );
 }

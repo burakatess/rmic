@@ -41,7 +41,8 @@ export const SYSTEM_ROLES: { name: string; description?: string; permissions: st
         ],
     },
     // Risk modülünde kurum geneli; test/bulgu/aksiyon/takipte birim + doğrudan atama.
-    { name: 'RISK_ANALYST', description: 'Risk Analisti', permissions: ['dashboard:view', 'finding:view', 'control:view', 'scope:org:risk', 'evidence:view', 'ai:query'] },
+    // risk:view olmadan Risk Yönetimi menüsü açılmaz (2026-12 düzeltmesi); envantere aktarma (risk:sim:transfer) varsayılan değil.
+    { name: 'RISK_ANALYST', description: 'Risk Analisti', permissions: ['dashboard:view', 'finding:view', 'control:view', 'risk:view', 'risk:sim:view', 'risk:sim:create', 'risk:sim:edit', 'scope:org:risk', 'evidence:view', 'ai:query'] },
     // AUDITEE (denetlenen birim): yalnızca kendisine atanmış kayıtların raporları.
     // Kurum geneli özet / dışa aktarma KAPALI.
     // Kapsam: DirectorateMembership birimleri + doğrudan atanan işler (çoklu üyelik yönetici yetkisi VERMEZ).
@@ -49,7 +50,7 @@ export const SYSTEM_ROLES: { name: string; description?: string; permissions: st
     // test/bulgu/aksiyonları veya kanıt indirme yetkisi VERMEZ (bunlar kendi politikasından geçer).
     { name: 'AUDITEE', description: 'Denetlenen Birim', permissions: ['dashboard:view', 'finding:view', 'action:view', 'action:update', 'report:view', 'evidence:view', 'control:view'] },
     // Salt okunur, birim kapsamı. Export ve kanıt indirme bu rolden TÜRETİLMEZ (ayrı izin gerekir).
-    { name: 'VIEWER', description: 'Görüntüleyici', permissions: ['dashboard:view', 'finding:view', 'control:view', 'action:view'] },
+    // VIEWER (Görüntüleyici) 2026-12'de kaldırıldı (kullanıcısı yoktu); gerekirse özel rol olarak oluşturulur.
     {
         name: 'IKS_EMPLOYEE', description: 'İç Kontrol Sistemi Çalışanı',
         permissions: ['dashboard:view', 'control:view', 'finding:view', 'action:view', 'test:execute', 'ai:query'],

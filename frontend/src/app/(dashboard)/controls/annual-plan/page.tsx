@@ -13,6 +13,7 @@ import { AnnualPlanStepper, PlanDecisionDialog, PlanDecisionHistory } from '@/co
 import { PendingApprovalNotice } from '@/components/approvals/PendingApprovalNotice';
 import { AnnualPlanAssignmentDecisions, hasUnresolvedPlanConflicts } from '@/components/controls/AnnualPlanAssignmentDecisions';
 import { PermissionGate } from '@/components/auth';
+import { useAuth } from '@/components/auth/AuthProvider';
 import { useToast } from '@/components/ui/Toast';
 import type {
     AnnualPlanAssignmentDecision, AnnualPlanRow, AnnualPlanWorkspace, AnnualPlanPreview, AnnualPlanScope, EligibleController, WorkloadByAssignee,
@@ -55,7 +56,7 @@ const MONTH_ABBR_TR = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu',
 // Yalnızca GÖSTERİM amaçlı; kalıcı hesap her zaman backend'de yapılır.
 function describeSchedule(row: AnnualPlanRow): string {
     switch (row.effectiveFrequency) {
-        case 'MONTHLY': return 'Her ay (12 task) — otomatik';
+        case 'MONTHLY': return 'Her ay — otomatik';
         case 'WEEKLY': return 'Her Cuma — otomatik';
         case 'DAILY': return 'Otomatik task üretilmiyor';
         case 'QUARTERLY':
@@ -467,6 +468,7 @@ function AnnualPlanPageContent() {
 
     // Karar notu penceresi (onay / değişiklik iste / onayı geri aç) — window.prompt yerine.
     const [decisionMode, setDecisionMode] = useState<'approve' | 'request-changes' | 'reopen' | null>(null);
+    const { user: authUser } = useAuth();
 
     const submitForApproval = async () => {
         if (!workspace || pendingEdits.size > 0) {
@@ -776,8 +778,9 @@ function AnnualPlanPageContent() {
                 </label>
                 {workspace && (
                     <>
-                        <StatusBadge variant={workspace.draftStatus === 'APPLIED' && workspace.changedCount === 0 ? 'success' : workspace.changedCount > 0 || pendingEdits.size > 0 ? 'warning' : 'neutral'}>
-                            {workspace.changedCount > 0 || pendingEdits.size > 0 ? 'Değişiklik Var' : ({ OPEN: 'Taslak', PENDING_APPROVAL: 'Onay Bekliyor', CHANGES_REQUESTED: 'Değişiklik İstendi', APPROVED: 'Onaylandı', APPLIED: 'Uygulandı' } as Record<string, string>)[workspace.draftStatus]}
+                        <StatusBadge variant={workspace.draftStatus === 'APPLIED' && workspace.changedCount === 0 ? 'success' : workspace.draftStatus === 'PENDING_APPROVAL' || workspace.draftStatus === 'APPROVED' ? 'info' : workspace.changedCount > 0 || pendingEdits.size > 0 ? 'warning' : 'neutral'}>
+                            {/* Onay bekleyen/onaylı planda değişiklik sayısı plandaki kapsam farkıdır, kaydedilmemiş düzenleme değil — durum adı gösterilir. */}
+                            {pendingEdits.size > 0 || (workspace.changedCount > 0 && !['PENDING_APPROVAL', 'APPROVED'].includes(workspace.draftStatus)) ? 'Değişiklik Var' : ({ OPEN: 'Taslak', PENDING_APPROVAL: 'Onay Bekliyor', CHANGES_REQUESTED: 'Değişiklik İstendi', APPROVED: 'Onaylandı', APPLIED: 'Uygulandı' } as Record<string, string>)[workspace.draftStatus]}
                         </StatusBadge>
                         <span className="text-xs text-slate-400">
                             Son güncelleme: {new Date(workspace.draftUpdatedAt).toLocaleString('tr-TR')}
@@ -790,7 +793,7 @@ function AnnualPlanPageContent() {
                     <div className="ml-auto flex items-center gap-2">
                         {workspace.draftStatus === 'PENDING_APPROVAL' && (
                             <>
-                                {workspace.capabilities?.canRequestChanges && <Button size="sm" variant="outline" onClick={() => setDecisionMode('request-changes')} disabled={transitioning}>Değişiklik İste</Button>}
+                                {workspace.capabilities?.canRequestChanges && <Button size="sm" variant="outline" onClick={() => setDecisionMode('request-changes')} disabled={transitioning}>{workspace.submittedById === authUser?.id ? 'Onaydan Geri Çek' : 'Değişiklik İste'}</Button>}
                                 {workspace.capabilities?.canApprove
                                     ? <Button size="sm" variant="primary" onClick={() => setDecisionMode('approve')} disabled={transitioning}>Onayla</Button>
                                     : <span className="text-xs text-slate-500">Onay başka bir yöneticide (gönderen kendi planını onaylayamaz)</span>}
@@ -835,7 +838,7 @@ function AnnualPlanPageContent() {
             )}
             {workspace && <PlanDecisionHistory year={year} refreshKey={`${workspace.draftStatus}:${workspace.draftRevision}:${workspace.draftLastAppliedAt ?? ''}`} />}
             <PlanDecisionDialog
-                mode={decisionMode} busy={transitioning} onCancel={() => setDecisionMode(null)}
+                mode={decisionMode} busy={transitioning} onCancel={() => setDecisionMode(null)} isSubmitter={workspace?.submittedById === authUser?.id}
                 onSubmit={(note) => (decisionMode === 'approve' ? approvePlan(note) : requestChanges(note))}
             />
 
@@ -1108,6 +1111,14 @@ function AnnualPlanPageContent() {
                             <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
                                 <p className="text-xs font-bold text-amber-700 mb-1">Eksik takvim — plan bu kontroller nedeniyle uygulanamaz:</p>
                                 {previewData.missingSchedule.map(c => <p key={c.controlId} className="text-xs text-amber-700">{c.controlCode} — {c.name}</p>)}
+                            </div>
+                        )}
+                        {(previewData.noUpcomingTasks?.length ?? 0) > 0 && (
+                            <div className="bg-amber-50 border border-amber-200 rounded-lg p-3" data-testid="preview-no-upcoming-tasks">
+                                <p className="text-xs font-bold text-amber-700 mb-1">
+                                    Görev oluşmayacak — bu kontrollerin {year} takviminde kalan dönem yok (geçmiş dönemler için görev açılmaz). Kapsamda görünürler ama test yapılmaz. Referans ayını değiştirin veya sonraki yılın planına alın:
+                                </p>
+                                {previewData.noUpcomingTasks!.map(c => <p key={c.controlId} className="text-xs text-amber-700">{c.controlCode} — {c.name}</p>)}
                             </div>
                         )}
                         {previewData.conflicts.some(c => c.type !== 'ASSIGNMENT') && (

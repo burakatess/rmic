@@ -686,6 +686,35 @@ export class ControlsService {
     }
 
     /**
+     * Testi yalnız atanmış kontrolcü yürütür (başlatma, taslak, bulgu ilişkisi, tamamlama).
+     * Rol/izin tek başına yetmez: başka bir denetçi veya yönetici atanmamış görevi yürütemez;
+     * görev başkasına geçecekse önce yeniden atanır. Atanmamış (plansız) testi başlatan kişi
+     * startTest'te kontrolcü olarak atanır.
+     */
+    /**
+     * Kanıt ekleme/düzenleme/silme test içeriğidir: yalnız yürütülmekte olan testte (onay bekleyen
+     * test dondurulur) ve yalnız atanmış kontrolcü tarafından.
+     */
+    private async assertEvidenceEditable(testId: string, userId: string) {
+        const test = await this.prisma.controlTest.findUnique({ where: { id: testId }, select: { status: true, assigneeId: true, secondControllerId: true } });
+        if (!test) throw new NotFoundException(`Test ${testId} not found`);
+        if (test.status === 'ONAYLANDI') {
+            throw new BadRequestException('Onaylanmış testin kanıtları değiştirilemez. Önce SYSTEM_ADMIN final onayı iptal etmeli.');
+        }
+        if (!['BEKLIYOR', 'DEVAM_EDIYOR', 'GERI_GONDERILDI'].includes(test.status)) {
+            throw new ConflictException('Onaya gönderilmiş testin kanıtları değiştirilemez; değişiklik yalnız geri gönderimle.');
+        }
+        this.assertExecutor(test, userId);
+    }
+
+    private assertExecutor(test: { assigneeId: string | null; secondControllerId: string | null }, userId: string) {
+        this.assertNotChecker(test, userId);
+        if (test.assigneeId && test.assigneeId !== userId) {
+            throw new ForbiddenException('Bu test size atanmadı; yalnız atanmış kontrolcü yürütebilir.');
+        }
+    }
+
+    /**
      * Taslak kaydetme (durum değiştirmez) — iyimser eşzamanlılık kontrolü ile.
      * dto.contentVersion sunucudaki güncel değerle eşleşmezse ConflictException (409):
      * çağıran taraf sessizce üzerine yazmak yerine kullanıcıya açıkça sormalı.
@@ -697,7 +726,7 @@ export class ControlsService {
         if (!['BEKLIYOR', 'DEVAM_EDIYOR', 'GERI_GONDERILDI'].includes(test.status)) {
             throw new ConflictException(`Bu statüdeki (${test.status}) bir testte taslak kaydedilemez.`);
         }
-        this.assertNotChecker(test, userId);
+        this.assertExecutor(test, userId);
         if (typeof dto.contentVersion !== 'number' || dto.contentVersion !== test.contentVersion) {
             throw new ConflictException({
                 message: 'Bu test başka bir oturumda güncellendi. Sayfayı yenileyip devam edin.',
@@ -773,11 +802,7 @@ export class ControlsService {
         meta: { uploadId: string; fileName: string; originalName: string; mimeType: string; sizeBytes: number; displayName?: string; description?: string },
         userId: string,
     ) {
-        const test = await this.prisma.controlTest.findUnique({ where: { id: testId }, select: { id: true, status: true } });
-        if (!test) throw new NotFoundException(`Test ${testId} not found`);
-        if (test.status === 'ONAYLANDI') {
-            throw new BadRequestException('Onaylanmış testin kanıtları değiştirilemez. Önce SYSTEM_ADMIN final onayı iptal etmeli.');
-        }
+        await this.assertEvidenceEditable(testId, userId);
 
         return this.prisma.$transaction(async tx => {
             const ticket = await tx.uploadTicket.findFirst({ where: { id: meta.uploadId, uploadedById: userId, claimedAt: null, expiresAt: { gt: new Date() } } });
@@ -797,14 +822,14 @@ export class ControlsService {
 
             await tx.auditLog.create({ data: { userId, action: 'FILE_UPLOADED', entityType: 'ControlTestAttachment', entityId: att.id, newValue: { testId, originalName: meta.originalName } } });
 
-            return att;
+            // Liste ekranı yükleyeni gösterir; yanıt da aynı şekli taşısın (yoksa yükleme anında "Bilinmiyor").
+            const uploader = await tx.user.findUnique({ where: { id: userId }, select: { id: true, firstName: true, lastName: true } });
+            return { ...att, uploader };
         });
     }
 
     async updateControlTestAttachment(testId: string, attachmentId: string, dto: { displayName?: string; description?: string }, userId: string) {
-        const test = await this.prisma.controlTest.findUnique({ where: { id: testId }, select: { status: true } });
-        if (!test) throw new NotFoundException(`Test ${testId} not found`);
-        if (test.status === 'ONAYLANDI') throw new BadRequestException('Onaylanmış testin kanıtları değiştirilemez.');
+        await this.assertEvidenceEditable(testId, userId);
         const old = await this.prisma.controlTestAttachment.findFirst({ where: { id: attachmentId, controlTestId: testId } });
         if (!old) throw new NotFoundException('Ek bulunamadı');
         return this.prisma.$transaction(async (tx) => {
@@ -818,11 +843,7 @@ export class ControlsService {
     }
 
     async removeControlTestAttachment(testId: string, attachmentId: string, userId: string) {
-        const test = await this.prisma.controlTest.findUnique({ where: { id: testId }, select: { status: true } });
-        if (!test) throw new NotFoundException(`Test ${testId} not found`);
-        if (test.status === 'ONAYLANDI') {
-            throw new BadRequestException('Onaylanmış testin kanıtları değiştirilemez. Önce SYSTEM_ADMIN final onayı iptal etmeli.');
-        }
+        await this.assertEvidenceEditable(testId, userId);
 
         const att = await this.prisma.controlTestAttachment.findFirst({
             where: { id: attachmentId, controlTestId: testId },
@@ -842,11 +863,15 @@ export class ControlsService {
         const test = await this.prisma.controlTest.findUnique({ where: { id: testId } });
         if (!test) throw new NotFoundException(`Test ${testId} not found`);
         if (test.status !== 'BEKLIYOR') throw new BadRequestException('Test başlatmak için BEKLIYOR statüsünde olmalı.');
-        this.assertNotChecker(test, userId);
+        this.assertExecutor(test, userId);
 
         // Durum koşulu UPDATE içinde + denetim kaydı aynı transaction'da (atomik, yarışa dayanıklı).
+        // Atanmamış testi başlatan kişi kontrolcü olur (sonraki adımlar assertExecutor'dan geçsin).
         return this.prisma.$transaction(async (tx) => {
-            const res = await tx.controlTest.updateMany({ where: { id: testId, status: 'BEKLIYOR' }, data: { status: 'DEVAM_EDIYOR' } });
+            const res = await tx.controlTest.updateMany({
+                where: { id: testId, status: 'BEKLIYOR', assigneeId: test.assigneeId },
+                data: { status: 'DEVAM_EDIYOR', ...(test.assigneeId ? {} : { assigneeId: userId }) },
+            });
             if (res.count !== 1) throw new ConflictException('Test bu sırada başka bir işlemle değişti; başlatılmadı.');
             await logTransition(tx, { entityType: 'CONTROL_TEST', entityId: testId, action: 'START', from: 'BEKLIYOR', to: 'DEVAM_EDIYOR', userId, reason: null });
             await tx.auditLog.create({
@@ -933,7 +958,7 @@ export class ControlsService {
         if (!['BEKLIYOR', 'DEVAM_EDIYOR', 'GERI_GONDERILDI'].includes(test.status)) {
             throw new ConflictException('Bulgu ilişkisi yalnız yürütülmekte olan testte değiştirilebilir (onaya gönderilmiş/onaylı test dondurulmuştur).');
         }
-        this.assertNotChecker(test, userId);
+        this.assertExecutor(test, userId);
         const ids = [...new Set(findingIds)];
         if (ids.length > 50) throw new BadRequestException('Bir teste en fazla 50 bulgu bağlanabilir.');
         if (ids.length) {
@@ -961,7 +986,7 @@ export class ControlsService {
         if (!['DEVAM_EDIYOR', 'GERI_GONDERILDI'].includes(test.status)) {
             throw new BadRequestException(`Test tamamlanmak için DEVAM_EDIYOR veya GERI_GONDERILDI statüsünde olmalı. Mevcut: ${test.status}`);
         }
-        this.assertNotChecker(test, userId);
+        this.assertExecutor(test, userId);
 
         // ── Madde 6: Açık bulguya referans ile ilerletme ────────────────────────
         if (data.referencedFindingId) {
@@ -1052,11 +1077,11 @@ export class ControlsService {
         // ayrımı SYSTEM_ADMIN için de istisnasız uygulanır (kullanıcı talebinde "eğer iş
         // kuralı böyle değilse açıkça raporla" denmişti; en güvenli/tutarlı yorum budur).
         if (test.assigneeId === userId) {
-            throw new BadRequestException('Testi yapan kullanıcı kendi ikinci kontrol onayını veremez.');
+            throw new ForbiddenException('Testi yapan kullanıcı kendi ikinci kontrol onayını veremez.');
         }
         // İkinci kontrolcü atanmışsa yalnızca o kişi (veya admin) onaylayabilir.
         if (test.secondControllerId && test.secondControllerId !== userId && !isAdmin) {
-            throw new BadRequestException('Bu test size atanmış bir onay değil.');
+            throw new ForbiddenException('Bu test size atanmış bir onay değil.');
         }
 
         return this.prisma.$transaction(async (tx) => {
@@ -1085,7 +1110,7 @@ export class ControlsService {
         const approver = await this.prisma.user.findUnique({ where: { id: userId }, select: { role: { select: { name: true } } } });
         const isAdmin = approver?.role?.name === 'SYSTEM_ADMIN';
         if (test.secondControllerId && test.secondControllerId !== userId && !isAdmin) {
-            throw new BadRequestException('Bu test size atanmış bir onay değil.');
+            throw new ForbiddenException('Bu test size atanmış bir onay değil.');
         }
 
         return this.prisma.$transaction(async (tx) => {
@@ -1262,7 +1287,7 @@ export class ControlsService {
         const test = await this.prisma.controlTest.findUnique({
             where: { id: testId },
             include: {
-                control: { select: { id: true, controlId: true, name: true, type: true, gmy: true } },
+                control: { select: { id: true, controlId: true, name: true, type: true, gmy: true, testSteps: true } },
                 directorate: { select: { id: true, name: true, code: true } },
                 findings: { select: { id: true, findingId: true, severity: true, resolutionStatus: true, summary: true } },
                 referencedFinding: { select: { id: true, findingId: true, status: true, summary: true } },

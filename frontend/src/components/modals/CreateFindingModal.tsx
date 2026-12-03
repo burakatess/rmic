@@ -497,6 +497,28 @@ export function CreateFindingModal({
                             )}
                         </div>
                     </div>
+                    {/* Önem Derecesi — zorunlu alan, zorunlu bölümde */}
+                    <div>
+                        <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase">Önem Derecesi <span className="text-red-500">*</span></label>
+                        <div className="grid grid-cols-2 gap-2">
+                            {severityOptions.map(sev => (
+                                <button
+                                    key={sev.value}
+                                    type="button"
+                                    onClick={() => setFormData({ ...formData, severity: sev.value })}
+                                    className={`py-2 rounded-lg border text-center transition-all ${
+                                        formData.severity === sev.value
+                                            ? `${sev.color} ring-1`
+                                            : 'border-slate-200 text-slate-400 bg-white hover:bg-slate-50'
+                                    }`}
+                                >
+                                    <p className="text-sm font-black">{sev.label}</p>
+                                    <p className="text-[10px] font-medium mt-0.5 opacity-80">{sev.sublabel}</p>
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
                 </div>
 
                 {/* ── Section 2: İsteğe Bağlı Alanlar ── */}
@@ -583,28 +605,6 @@ export function CreateFindingModal({
                                 className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500/10 outline-none bg-white"
                                 placeholder="İsim Soyisim..."
                             />
-                        </div>
-                    </div>
-
-                    {/* Önem Derecesi */}
-                    <div>
-                        <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase">Önem Derecesi <span className="text-red-500">*</span></label>
-                        <div className="grid grid-cols-2 gap-2">
-                            {severityOptions.map(sev => (
-                                <button
-                                    key={sev.value}
-                                    type="button"
-                                    onClick={() => setFormData({ ...formData, severity: sev.value })}
-                                    className={`py-2 rounded-lg border text-center transition-all ${
-                                        formData.severity === sev.value
-                                            ? `${sev.color} ring-1`
-                                            : 'border-slate-200 text-slate-400 bg-white hover:bg-slate-50'
-                                    }`}
-                                >
-                                    <p className="text-sm font-black">{sev.label}</p>
-                                    <p className="text-[10px] font-medium mt-0.5 opacity-80">{sev.sublabel}</p>
-                                </button>
-                            ))}
                         </div>
                     </div>
 

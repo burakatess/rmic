@@ -3,7 +3,7 @@
 import { useState, useSyncExternalStore } from 'react';
 import { useAuth } from '@/components/auth';
 import { useToast } from '@/components/ui/Toast';
-import { Button, Input } from '@/components/ui';
+import { Button } from '@/components/ui';
 import { shouldShowDemoLogin } from '@/lib/demo-login';
 
 export default function LoginPage() {
@@ -90,27 +90,40 @@ export default function LoginPage() {
                 {/* Login Card */}
                 <div className="bg-slate-800 border border-slate-700 rounded-2xl p-8 shadow-2xl">
                     <form onSubmit={handleSubmit} className="space-y-5">
-                        <Input
-                            label="E-posta veya kullanıcı adı"
-                            type="text"
-                            autoComplete="username"
-                            hint="LDAP kullanıcıları kurum kullanıcı adı ve şifresiyle girebilir."
-                            value={email}
-                            onChange={(e) => setEmail(e.target.value)}
-                            placeholder="ornek@sirket.com"
-                            required
-                            className="bg-slate-900 border-slate-700 text-white placeholder-slate-500 focus:border-blue-500"
-                        />
+                        {/* Koyu kart üzerinde okunur alanlar: ortak Input bileşeninin bg-white/text-slate-800 sınıfları
+                            koyu tema sınıflarıyla çakışıp beyaz zemin üzerine beyaz yazıya yol açıyordu (yazılan görünmüyordu). */}
+                        <div>
+                            <label htmlFor="login-email" className="block text-sm font-medium text-slate-200 mb-1.5">
+                                E-posta veya kullanıcı adı<span className="text-red-400 ml-0.5">*</span>
+                            </label>
+                            <input
+                                id="login-email"
+                                type="text"
+                                autoComplete="username"
+                                value={email}
+                                onChange={(e) => setEmail(e.target.value)}
+                                placeholder="ornek@sirket.com"
+                                required
+                                className="w-full h-11 px-3 rounded-lg border border-slate-600 bg-slate-900 text-[15px] text-white caret-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/30"
+                            />
+                            <p className="mt-1 text-xs text-slate-400">LDAP kullanıcıları kurum kullanıcı adı ve şifresiyle girebilir.</p>
+                        </div>
 
-                        <Input
-                            label="Şifre"
-                            type="password"
-                            value={password}
-                            onChange={(e) => setPassword(e.target.value)}
-                            placeholder="••••••••"
-                            required
-                            className="bg-slate-900 border-slate-700 text-white placeholder-slate-500 focus:border-blue-500"
-                        />
+                        <div>
+                            <label htmlFor="login-password" className="block text-sm font-medium text-slate-200 mb-1.5">
+                                Şifre<span className="text-red-400 ml-0.5">*</span>
+                            </label>
+                            <input
+                                id="login-password"
+                                type="password"
+                                autoComplete="current-password"
+                                value={password}
+                                onChange={(e) => setPassword(e.target.value)}
+                                placeholder="Şifrenizi girin"
+                                required
+                                className="w-full h-11 px-3 rounded-lg border border-slate-600 bg-slate-900 text-[15px] text-white caret-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/30"
+                            />
+                        </div>
 
                         <Button
                             type="submit"
@@ -136,9 +149,9 @@ export default function LoginPage() {
 
                             <div className="space-y-3">
                                 {[
-                                    { email: 'burak@rmic.com',  label: 'Sistem Yöneticisi', desc: 'Tüm yetkiler' },
-                                    { email: 'mgr1@rmic.com',   label: 'İKS Yöneticisi',    desc: 'Bulgu & aksiyon yönetimi' },
-                                    { email: 'aud2@rmic.com',   label: 'İKS Çalışanı',      desc: 'Denetim ve bulgular' },
+                                    // Yalnız demo şifresiyle gerçekten açılan, aktif hesaplar (2026-12-02 canlı kontrolü).
+                                    { email: 'burak@rmic.com',  label: 'Sistem Yöneticisi',      desc: 'Tüm yetkiler' },
+                                    { email: 'mgr1@rmic.com',   label: 'Risk ve İK Yöneticisi',  desc: 'Planlama, onay, bulgu ve aksiyon yönetimi' },
                                 ].map(({ email: dEmail, label, desc }) => (
                                     <button
                                         key={dEmail}

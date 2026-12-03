@@ -59,7 +59,8 @@ export function TransferRowView({ r }: { r: TransferRow }) {
 
 export function TransferPanel({ simulationId, isDraft, onChanged }: { simulationId: string; isDraft: boolean; onChanged: () => void }) {
     const { user, hasPermission } = useAuth();
-    const canApprove = ['SYSTEM_ADMIN', 'ADMIN', 'RISK_CONTROL_MANAGER', 'RISK_MANAGER'].includes(user?.role?.name ?? '') && hasPermission('risk:sim:transfer');
+    // Backend ile aynı kural: onay yetkisi rol adından değil `risk:sim:transfer` izninden gelir.
+    const canApprove = hasPermission('risk:sim:transfer');
     const [preview, setPreview] = useState<Preview | null>(null);
     const [requests, setRequests] = useState<RequestRow[] | null>(null);
     const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -89,7 +90,7 @@ export function TransferPanel({ simulationId, isDraft, onChanged }: { simulation
         setBusy(true);
         try {
             const r = await api.createTransferRequest(simulationId, [...selected], note.trim() || undefined);
-            success('Aktarım talebi oluşturuldu', `${r.requestNo}: Risk ve Kontrol Yöneticisi veya Sistem Yöneticisi onaylayınca envantere yazılacak.`);
+            success('Aktarım talebi oluşturuldu', `${r.requestNo}: aktarım yetkisi olan bir kullanıcı onaylayınca envantere yazılacak.`);
             setNote(''); await load();
         } catch (e) { showError('Talep oluşturulamadı', e instanceof ApiError ? e.message : 'Aktarım talebi oluşturulamadı.'); }
         finally { setBusy(false); }
@@ -128,7 +129,7 @@ export function TransferPanel({ simulationId, isDraft, onChanged }: { simulation
                 Simülasyondaki değerler onaylanırsa <b>Risk Envanteri</b> ve <b>Kontrol Alanı</b>&apos;na yazılır. Riske etki boyutları, olasılık ve Flag for IT yazılır;
                 doğal risk envanterin kendi formülüyle yeniden hesaplanır. Bütünleşik kontrol ve kalıntı risk simülasyonun sonucudur (envanter seviyesine çevrilir: Çok Yüksek → Kritik, Çok Düşük → Düşük).
                 Kontrollerin P1–P5 metinleri, tanımı ve statüsü güncellenir; simülasyonda eklenen kontroller oluşturulur. KTS ve ağırlık Kontrol Alanı&apos;nda olmadığından yazılmaz.
-                Talebi Risk ve Kontrol Yöneticisi veya Sistem Yöneticisi onaylar; talep eden kendi talebini onaylayamaz.
+                Talebi envantere aktarma yetkisi (Rol Yönetimi → Simülasyon — envantere aktarma) olan bir kullanıcı onaylar; talep eden kendi talebini onaylayamaz.
             </div>
 
             {isDraft ? (

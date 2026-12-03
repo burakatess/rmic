@@ -28,6 +28,9 @@ model User {
   ldapConnectionId String?
   ldapDn           String? // dizindeki ayırt edici ad (son bilinen)
   ldapUsername     String? // girişte kullanılan dizin kullanıcı adı (uid / sAMAccountName)
+  // Silinmiş kullanıcı (işlem geçmişi olduğu için kayıt korunur): listelerden/seçimlerden çıkar, giriş yapamaz,
+  // e-postası silinmis+<id>@silinmis.invalid olur; adı geçmiş kayıtlarda kalır (SPK izlenebilirliği).
+  deletedAt        DateTime?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -72,6 +75,7 @@ model User {
   actionsAsSecondController  Action[]          @relation("ActionSecondController")
 
   @@unique([ldapConnectionId, ldapUsername])
+  @@index([deletedAt])
 }
 
 model Role {
@@ -79,6 +83,11 @@ model Role {
   name        String   @unique
   description String?
   permissions Json // Permission list as JSON array
+  // Yerleşik (kodda kurallara bağlı) rol — ekrandan silinemez. Özel roller false.
+  isSystem    Boolean  @default(false)
+  // Özel rolün dayandığı yerleşik rol adı: rol adına bakan kurallarda (@Roles, onaycı listeleri)
+  // bu rol gibi davranır. Yerleşik rollerde null. Bkz. common/roles/effective-role.ts
+  baseRole    String?
   users       User[]
   createdAt   DateTime @default(now())
 }

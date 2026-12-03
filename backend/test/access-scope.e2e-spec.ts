@@ -29,6 +29,8 @@ describe('E2E — Kayıt kapsamı (birim / atama / kurum geneli)', () => {
         for (const r of SYSTEM_ROLES) {
             roleIds[r.name] = (await prisma.role.create({ data: { name: r.name, permissions: r.permissions } })).id;
         }
+        // VIEWER artık yerleşik rol değil (2026-12); salt okunur birim rolü senaryoları için testte tanımlanır.
+        roleIds.VIEWER = (await prisma.role.create({ data: { name: 'VIEWER', permissions: ['dashboard:view', 'finding:view', 'control:view', 'action:view'] } })).id;
         const dirA = await createTestDirectorate(prisma, 'Kapsam Birim A');
         const dirB = await createTestDirectorate(prisma, 'Kapsam Birim B');
         ids.dirA = dirA.id; ids.dirB = dirB.id;

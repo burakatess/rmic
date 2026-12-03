@@ -41,11 +41,11 @@ services:
       FRONTEND_URL: http://localhost:3000
       # Roller + izinleri (ai:* dahil) her açılışta idempotent seed'le.
       RUN_SEED_SYSTEM: "true"
-      # Bu dosya YEREL GELİŞTİRME kurulumudur (NODE_ENV=production ile çalışsa da).
-      # Kayıt kapsamı burada bilinçli olarak kapalı; üretimde docker-compose.prod.yml
-      # RECORD_SCOPE_ENFORCEMENT=true kullanır ve gerekçesiz kapatma başlatmayı durdurur.
-      RECORD_SCOPE_ENFORCEMENT: "false"
-      RECORD_SCOPE_ENFORCEMENT_DISABLED_REASON: "Yerel geliştirme ortamı (docker-compose.yml) — üretim değil"
+      # Kayıt kapsamı AÇIK (2026-12-01, kullanıcı kararı): birim kullanıcıları yalnız üye oldukları
+      # direktörlüğün ve kendilerine atanan kayıtları görür. Önkoşullar uygulandı: hedefli izin
+      # geçişi (prisma/permission-migration.ts) + DirectorateMembership kayıtları. Geri dönüş:
+      # "false" + RECORD_SCOPE_ENFORCEMENT_DISABLED_REASON (docs/access-scope.md).
+      RECORD_SCOPE_ENFORCEMENT: "true"
     depends_on:
       postgres:
         condition: service_healthy
@@ -58,9 +58,8 @@ services:
         # NEXT_PUBLIC_* derleme anında gömülür; tarayıcı "backend" host'unu
         # çözemez, bu yüzden host üzerinden erişilebilen adresi veriyoruz.
         NEXT_PUBLIC_API_URL: http://localhost:3001/api
-        # Bu local docker-compose kurulumuna özgü kolaylık — login sayfasında
-        # demo hesap butonlarını gösterir. Gerçek bir prod dağıtımında "false"
-        # yapın (veya bu satırı silin).
+        # Hızlı demo giriş kutusu AÇIK (kullanıcı kararı 2026-12-02; 2026-12-01'de kapatılmıştı).
+        # Kutu demo hesap adlarını ve ortak şifreyi gösterir; gerçek dış kullanıma açılırken "false" yapın.
         NEXT_PUBLIC_SHOW_DEMO_LOGIN: "true"
     restart: unless-stopped
     ports:

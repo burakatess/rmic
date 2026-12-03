@@ -62,7 +62,7 @@ async function upsertRoles(): Promise<Record<string, string>> {
     const plan = planRoleSeed(SYSTEM_ROLES, existing, syncMissing);
 
     for (const r of plan.toCreate) {
-        await prisma.role.create({ data: { name: r.name, description: r.description, permissions: r.permissions } });
+        await prisma.role.create({ data: { name: r.name, description: r.description, permissions: r.permissions, isSystem: true } });
         console.log(`  ✅ Rol oluşturuldu: ${r.name}`);
     }
     for (const [name, missing] of Object.entries(plan.missingDefaults)) {

@@ -1807,7 +1807,7 @@ describe('E2E — Bulgu/Aksiyon/Takip Workflow Zinciri', () => {
             expect(res.status).toBe(400);
         });
 
-        it('Testi yapan kullanıcı kendi ikinci kontrol onayını veremez → 400', async () => {
+        it('Testi yapan kullanıcı kendi ikinci kontrol onayını veremez → 403 (yetki hatası)', async () => {
             const { controlTestId } = await setupControlTest({ assigneeId: adminUserId });
             await request(app.getHttpServer())
                 .patch(`/controls/tests/${controlTestId}/start`)
@@ -1823,7 +1823,7 @@ describe('E2E — Bulgu/Aksiyon/Takip Workflow Zinciri', () => {
                 .patch(`/controls/tests/${controlTestId}/approve`)
                 .set('Authorization', `Bearer ${adminToken}`)
                 .send({});
-            expect(res.status).toBe(400);
+            expect(res.status).toBe(403);
         });
 
         it('Final onaylı (ONAYLANDI) testi admin dışı bir rol iptal edemez → 403', async () => {
@@ -1912,7 +1912,8 @@ describe('E2E — Bulgu/Aksiyon/Takip Workflow Zinciri', () => {
 
         it('GET /approvals/my-pending yalnızca kendi üzerindeki bekleyen onayları döner', async () => {
             const { controlTestId: mineId } = await setupControlTest({ secondControllerId: managerUserId });
-            const { controlTestId: othersId } = await setupControlTest({ secondControllerId: adminUserId });
+            // Testi yalnız atanmış kontrolcü yürütür: bu testin kontrolcüsü yönetici.
+            const { controlTestId: othersId } = await setupControlTest({ secondControllerId: adminUserId, assigneeId: managerUserId });
 
             // Testi ikinci kontrolcüsü yürütemez (maker/checker) — her testi diğer kullanıcı yürütür.
             for (const [id, makerToken] of [[mineId, adminToken], [othersId, managerToken]]) {

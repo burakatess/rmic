@@ -97,7 +97,7 @@ export default function ProfilePage() {
                     </div>
                     <div>
                         <h3 className="font-bold text-slate-900">{user.firstName} {user.lastName}</h3>
-                        <p className="text-xs text-slate-500">{ROLE_LABELS[user.role?.name] ?? user.role?.name}</p>
+                        <p className="text-xs text-slate-500">{user.role?.label ?? ROLE_LABELS[user.role?.name] ?? user.role?.name}</p>
                     </div>
                 </div>
                 <form onSubmit={handleProfileSave} className="p-6 space-y-4">
@@ -108,7 +108,7 @@ export default function ProfilePage() {
                         </div>
                         <div>
                             <label className={labelCls}>Rol</label>
-                            <input type="text" value={ROLE_LABELS[user.role?.name] ?? user.role?.name} disabled className={inputCls} />
+                            <input type="text" value={user.role?.label ?? ROLE_LABELS[user.role?.name] ?? user.role?.name} disabled className={inputCls} />
                         </div>
                         <div>
                             <label className={labelCls}>Ad *</label>

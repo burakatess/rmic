@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma';
+import { roleNameIn } from '../../common/roles/effective-role';
 
 /**
  * Maker-checker iş kutusu. Kalıcı tablo yok: bekleyen işler ve son kararlar her istekte
@@ -199,7 +200,7 @@ export class ApprovalsService {
             this.prisma.finding.findMany({ where: pendDel, select: { id: true, findingId: true, summary: true, deletionRequestedAt: true, deletionReason: true } }),
             this.prisma.action.findMany({ where: pendDel, select: { id: true, actionId: true, title: true, description: true, deletionRequestedAt: true, deletionReason: true } }),
             this.prisma.findingFollowUp.findMany({ where: pendDel, select: { id: true, followUpId: true, deletionRequestedAt: true, deletionReason: true, finding: findingSelect } }),
-            this.prisma.user.findMany({ where: { isActive: true, role: { name: { in: MANAGER_ROLE_NAMES } }, id: { not: userId } }, select: { id: true, firstName: true, lastName: true }, orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }] }),
+            this.prisma.user.findMany({ where: { isActive: true, role: roleNameIn(MANAGER_ROLE_NAMES), id: { not: userId } }, select: { id: true, firstName: true, lastName: true }, orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }] }),
             this.prisma.risk.findMany({ where: pendDel, select: { id: true, riskId: true, name: true, deletionRequestedAt: true, deletionReason: true } }),
             this.prisma.riskControl.findMany({ where: pendDel, select: { id: true, kontrolId: true, kontrolTanimi: true, deletionRequestedAt: true, deletionReason: true } }),
             this.prisma.riskAction.findMany({ where: pendDel, select: { id: true, aksiyonId: true, aksiyonTanimi: true, deletionRequestedAt: true, deletionReason: true } }),

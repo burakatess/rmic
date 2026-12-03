@@ -304,6 +304,9 @@ describe('E2E — Risk simülasyonu çalışma alanı', () => {
             await http().post('/risk-simulations/workspaces/live').set(outsider).send({}).expect(403);
             // Envantere aktarma kısıtlı kalır.
             await http().post(`/risk-simulations/scenarios/${re1.id}/transfer/preview`).set(riskViewer).expect(403);
+            // Aktarım yetkisi rol adından değil İZİNDEN gelir: risk:sim:transfer verilen özel rol aktarabilir.
+            const approver = { Authorization: `Bearer ${await login('SIM_APPROVER', ['risk:view', 'scope:org:risk', 'risk:sim:transfer'])}` };
+            await http().post(`/risk-simulations/scenarios/${re1.id}/transfer/preview`).set(approver).expect(201);
         });
     });
 
@@ -434,7 +437,7 @@ describe('E2E — Risk simülasyonu çalışma alanı', () => {
             const req = await http().post(`/risk-simulations/workspaces/${ids.ws2}/transfer-requests`).set(as('analyst')).send({ scenarioIds: [row.scenarioId], note: 'Olasılık güncellemesi' }).expect(201);
             expect(req.body).toMatchObject({ status: 'PENDING' });
             await http().post(`/risk-simulations/workspaces/${ids.ws2}/transfer-requests`).set(as('analyst')).send({ scenarioIds: [row.scenarioId] }).expect(409);
-            await http().post(`/risk-simulations/transfer-requests/${req.body.id}/approve`).set(as('analyst')).send({}).expect(403); // rol yok
+            await http().post(`/risk-simulations/transfer-requests/${req.body.id}/approve`).set(as('analyst')).send({}).expect(403); // risk:sim:transfer izni yok
             const del = await http().post('/risk-simulations/bulk-delete').set(as('admin')).send({ ids: [ids.ws2] }).expect(201);
             expect(del.body.skipped[0].reason).toContain('Bekleyen');
 

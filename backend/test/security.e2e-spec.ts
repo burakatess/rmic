@@ -475,10 +475,14 @@ describe('E2E — Güvenlik ve Workflow Bütünlüğü', () => {
             const fId = (await request(app.getHttpServer()).post('/findings').set('Authorization', `Bearer ${adminToken}`)
                 .send({ description: 'Cron idempotency testi için yeterince uzun bulgu metni', summary: 's',
                     status: 'IN_PROGRESS', severity: 'HIGH', controlTestId: ct.id }).expect(201)).body.id;
+            // Geçmiş terminli aksiyon API'den açılamaz (termin bugünden önce olamaz): ileri tarihle açılıp
+            // onaylanır, sonra termin doğrudan geçmişe çekilir — "süresi geçmiş aksiyon" durumu kurulur.
             const pastDue = new Date(Date.now() - 5 * 86400000).toISOString().split('T')[0];
+            const futureDue = new Date(Date.now() + 5 * 86400000).toISOString().split('T')[0];
             const action = (await request(app.getHttpServer()).post(`/findings/${fId}/actions`).set('Authorization', `Bearer ${adminToken}`)
-                .send({ description: 'Süresi geçmiş aksiyon yeterince uzun açıklama', ownerId: adminId, dueDate: pastDue }).expect(201)).body;
+                .send({ description: 'Süresi geçmiş aksiyon yeterince uzun açıklama', ownerId: adminId, dueDate: futureDue }).expect(201)).body;
             await approveAction(fId, action.id);
+            await prisma.action.update({ where: { id: action.id }, data: { dueDate: new Date(pastDue) } });
             // Auto-oluşan takibi sil ki "açık takip yok" koşulu sağlansın
             const autoFu = (await request(app.getHttpServer()).get(`/findings/${fId}/follow-ups`).set('Authorization', `Bearer ${adminToken}`).expect(200))
                 .body.find((f: any) => f.actionId === action.id);

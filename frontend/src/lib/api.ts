@@ -188,6 +188,17 @@ class ApiClient {
         });
 
 
+        // Kimlik bilgisi doğrulayan uçlarda 401 "oturum doldu" değil, kullanıcı hatasıdır (yanlış şifre,
+        // yanlış mevcut şifre, geçersiz yenileme): token yenileme/yönlendirme yapılmaz, mesaj gösterilir.
+        // Aksi halde giriş sayfası sessizce yeniden yüklenir; şifre değiştirmede yenile→tekrar dene döngüsü olur.
+        const CREDENTIAL_ENDPOINTS = ['/auth/login', '/auth/register', '/auth/refresh', '/auth/change-password'];
+        if (response.status === 401 && CREDENTIAL_ENDPOINTS.some(e => endpoint.startsWith(e))) {
+            const errorBody = await response.json().catch(() => null);
+            const raw = errorBody?.message;
+            const message = Array.isArray(raw) ? raw.join(', ') : (raw || 'E-posta/kullanıcı adı veya şifre hatalı.');
+            throw new ApiError(message, 401, errorBody);
+        }
+
         if (response.status === 401) {
             // Skip redirect for demo token
             const token = this.getToken();
@@ -279,7 +290,7 @@ class ApiClient {
             firstName: string;
             lastName: string;
             department?: string;
-            role: { id?: string; name: string; permissions: string[] };
+            role: { id?: string; name: string; permissions: string[]; description?: string | null; isSystem?: boolean; baseRole?: string | null };
         }>('/auth/me');
     }
 
@@ -345,8 +356,13 @@ class ApiClient {
      * Normal ekranlardaki kişi seçim listeleri için: yalnız ad/birim/aktiflik döner.
      * Yönetim ekranı dışında `/admin/users` (e-posta, rol, izin içerir) çağrılmaz.
      */
-    async getUserChoices(): Promise<UserOption[]> {
-        return (await this.getAllUserOptions()).data;
+    /**
+     * Atama seçim listeleri (sorumlu, kontrolcü, iletişim kişisi): yalnız AKTİF kullanıcılar — pasif
+     * kullanıcıya iş atanmaz (backend de reddeder). Tarihsel filtreler için `includeInactive: true`.
+     */
+    async getUserChoices(opts?: { includeInactive?: boolean }): Promise<UserOption[]> {
+        const all = (await this.getAllUserOptions()).data;
+        return opts?.includeInactive ? all : all.filter(u => (u as { isActive?: boolean }).isActive !== false);
     }
 
     /** Tüm kullanıcı seçenekleri (sayfalar birleştirilir; 500 kullanıcıdan sonrası düşmez). */

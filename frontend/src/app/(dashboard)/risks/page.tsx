@@ -513,7 +513,7 @@ function RiskInventoryContent() {
             const [risksRes, usersRes, catsRes, dirRes, gmyRes] = await Promise.all([
                 // Liste istemci tarafında filtrelenir; sunucu varsayılanı 20 kayıtla sınırlıydı.
                 api.getRisks() as Promise<any>,
-                (api.getUserChoices() as Promise<any>).catch(() => []),
+                (api.getUserChoices({ includeInactive: true }) as Promise<any>).catch(() => []), // sayfa pasifleri kendisi ayıklar (mevcut sorumlu korunur)
                 ((api.getRiskCategories?.() as Promise<any>) ?? Promise.resolve([])).catch(() => []),
                 api.getDirectorates({ isActive: 'true' }).catch(() => []) as Promise<any>,
                 api.getGmys().catch(() => [] as GmyOption[]),

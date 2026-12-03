@@ -154,7 +154,9 @@ export class WorkflowService {
             case 'CONTROL_TEST': {
                 const exec = matchesPermission(this.perms(ctx), 'control:test') || matchesPermission(this.perms(ctx), 'test:execute');
                 const approve = matchesPermission(this.perms(ctx), 'control:approve');
-                if (exec && !isChecker) { add('START'); add('COMPLETE', s.href); }
+                // Yürütme yalnız atanmış kontrolcüye (controls.service assertExecutor ile aynı kural);
+                // atanmamış (plansız) testi yürütme izni olan başlatabilir.
+                if (exec && !isChecker && (!s.assignee || isAssignee)) { add('START'); add('COMPLETE', s.href); }
                 if (isAssignee) add('WITHDRAW');
                 if (approve && !isAssignee && (isChecker || role === 'SYSTEM_ADMIN')) { add('APPROVE'); add('RETURN'); }
                 if (manager) add('REVERT');

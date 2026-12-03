@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, statSync } from 'fs';
 import { join } from 'path';
-import { isKnownPermission, LEGACY_PERMISSION_MAP, PERMISSION_CATALOG, PERMISSION_GROUPS } from './permission-catalog';
+import { isKnownPermission, withPrerequisites, LEGACY_PERMISSION_MAP, PERMISSION_CATALOG, PERMISSION_GROUPS } from './permission-catalog';
 import { matchesPermission } from '../util/permission-match';
 import { SYSTEM_ROLES } from '../../../prisma/system-roles';
 
@@ -78,5 +78,19 @@ describe('İzin kataloğu', () => {
         const unknown = [...found.entries()].filter(([k]) => !isKnownPermission(k)).map(([k, f]) => `${k} (${f})`);
         expect(unknown).toEqual([]);
         expect(found.size).toBeGreaterThan(15);
+    });
+});
+
+describe('withPrerequisites — menü/modül ön koşulu', () => {
+    it('simülasyon izni risk:view olmadan verilirse risk:view eklenir', () => {
+        expect(withPrerequisites(['risk:sim:transfer'])).toEqual({ permissions: ['risk:sim:transfer', 'risk:view'], added: ['risk:view'] });
+    });
+    it('risk:view, risk:* veya * zaten varsa eklenmez', () => {
+        expect(withPrerequisites(['risk:view', 'risk:sim:view']).added).toEqual([]);
+        expect(withPrerequisites(['risk:*']).added).toEqual([]);
+        expect(withPrerequisites(['*']).added).toEqual([]);
+    });
+    it('sistem rollerinde risk:sim:* taşıyan her rol risk:view de taşır', () => {
+        for (const r of SYSTEM_ROLES) expect(withPrerequisites(r.permissions).added).toEqual([]);
     });
 });
