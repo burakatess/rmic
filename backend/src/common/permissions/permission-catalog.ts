@@ -32,6 +32,7 @@ export const PERMISSION_GROUPS: { key: string; label: string }[] = [
     { key: 'action', label: 'Aksiyonlar' },
     { key: 'report', label: 'Raporlar' },
     { key: 'ai', label: 'Yapay Zeka' },
+    { key: 'document', label: 'Doküman Yönetimi' },
     { key: 'admin', label: 'Sistem Yönetimi (menü)' },
 ];
 
@@ -70,6 +71,23 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
     { key: 'report:view', group: 'report', label: 'Görüntüleme', description: 'Kapsamlı raporlar (kendi kayıt kapsamında)', enforcedIn: ['api', 'ui'] },
     { key: 'report:export', group: 'report', label: 'Dışa aktarma', description: 'Rapor dışa aktarma (Word/Excel)', enforcedIn: ['api'] },
     { key: 'report:org', group: 'report', label: 'Kurum geneli raporlar', description: 'Kurum geneli yönetim raporları — kayıt kapsamı VERMEZ', enforcedIn: ['api'] },
+
+    // Doküman Yönetimi (2026-12). Kayıt kapsamı: sahip / oluşturan / direktörlük üyeliği / nesne erişimi;
+    // scope:org kurum geneli. Yayımlanmış Halka Açık + Kurum İçi dokümanlar document:view sahibi herkese açıktır.
+    // Gizli / Çok Gizli sınıf ayrıca aşağıdaki sınıf izinlerini ister (kapsam ne olursa olsun).
+    { key: 'document:view', group: 'document', label: 'Görüntüleme', description: 'Doküman deposu ve erişebildiği dokümanların meta verisi', enforcedIn: ['api', 'ui'] },
+    { key: 'document:create', group: 'document', label: 'Yükleme / oluşturma', description: 'Yeni doküman ve yeni sürüm yükleme', enforcedIn: ['api', 'ui'] },
+    { key: 'document:edit', group: 'document', label: 'Düzenleme', description: 'Erişebildiği dokümanın meta verisini düzenleme', enforcedIn: ['api', 'ui'] },
+    { key: 'document:approve', group: 'document', label: 'Yayın onayı', description: 'İncelemedeki dokümanı onaylama/reddetme (talep eden onaylayamaz)', enforcedIn: ['api', 'ui'] },
+    { key: 'document:delete', group: 'document', label: 'Silme', description: 'Dokümanı silindi olarak işaretleme (fiziksel silme yok)', enforcedIn: ['api', 'ui'] },
+    { key: 'document:download', group: 'document', label: 'İndirme', description: 'Erişebildiği dokümanın dosyasını indirme (her indirme loglanır)', enforcedIn: ['api', 'ui'] },
+    { key: 'document:compare', group: 'document', label: 'Karşılaştırma', description: 'Deterministik doküman karşılaştırması', enforcedIn: ['api', 'ui'] },
+    { key: 'document:compare:ai', group: 'document', label: 'AI karşılaştırma', description: 'Yapay zekâ analizi (sınıf bazlı veri politikasına tabi)', enforcedIn: ['api', 'ui'] },
+    { key: 'document:report:export', group: 'document', label: 'Rapor dışa aktarma', description: 'Karşılaştırma raporunu PDF/DOCX/XLSX/HTML indirme', enforcedIn: ['api', 'ui'] },
+    { key: 'document:link', group: 'document', label: 'Kayıt bağlama', description: 'Dokümanı kontrol/risk/bulgu/aksiyonla ilişkilendirme ve AI önerisini onaylama', enforcedIn: ['api', 'ui'] },
+    { key: 'document:settings', group: 'document', label: 'Modül ayarları', description: 'Dosya limitleri, saklama süreleri, AI veri politikası', enforcedIn: ['api', 'ui'] },
+    { key: 'document:classified:confidential', group: 'document', label: 'Gizli sınıf erişimi', description: 'Gizli sınıflı dokümanları görme (kapsam ayrıca uygulanır)', enforcedIn: ['api'] },
+    { key: 'document:classified:secret', group: 'document', label: 'Çok Gizli sınıf erişimi', description: 'Çok Gizli sınıflı dokümanları görme (kapsam ayrıca uygulanır)', enforcedIn: ['api'] },
 
     { key: 'ai:view', group: 'ai', label: 'Görüntüleme', description: 'Yapay zeka menüsü ve kaynak kataloğu', enforcedIn: ['ui'] },
     { key: 'ai:run', group: 'ai', label: 'Çalıştırma', description: 'Kontrol & kanıt değerlendirme çalıştırma', enforcedIn: ['api', 'ui'] },

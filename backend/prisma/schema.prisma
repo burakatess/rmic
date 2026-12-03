@@ -59,7 +59,14 @@ model User {
   requestedSimTransfers   RiskSimulationTransferRequest[] @relation("SimTransferRequestedBy")
   decidedSimTransfers     RiskSimulationTransferRequest[] @relation("SimTransferDecidedBy")
   finishedSimTests        RiskSimulationTest[]            @relation("RiskSimTestFinishedBy")
-  performedSimTransfers   RiskSimulationTransfer[]        @relation("RiskSimTransferPerformedBy")
+
+  // Doküman Yönetimi (2026-12)
+  ownedDocuments        Document[]               @relation("DocumentOwner")
+  createdDocuments      Document[]               @relation("DocumentCreatedBy")
+  uploadedDocVersions   DocumentVersion[]        @relation("DocVersionUploadedBy")
+  docAccessGrants       DocumentAccess[]         @relation("DocAccessUser")
+  docJobs               DocJob[]                 @relation("DocJobCreatedBy")
+  performedSimTransfers RiskSimulationTransfer[] @relation("RiskSimTransferPerformedBy")
 
   directorateMemberships        DirectorateMembership[] @relation("DirectorateMembershipUser")
   planningTeamMemberships       PlanningTeamMember[]    @relation("PlanningTeamMemberUser") // BTİK kapasite profili (2026-12)
@@ -144,6 +151,8 @@ model Directorate {
   risks         Risk[]                  @relation("RiskDirectorate")
   memberships   DirectorateMembership[]
   orgUnits      OrgUnit[]               @relation("OrgUnitDirectorate")
+  documents     Document[]              @relation("DocumentDirectorate")
+  docAccess     DocumentAccess[]        @relation("DocAccessDirectorate")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -3645,4 +3654,193 @@ model PlanningScenario {
   updatedAt   DateTime @updatedAt
 
   @@index([year])
+}
+
+// ==========================================
+// DOKÜMAN YÖNETİMİ (2026-12) — docs/dokuman-yonetimi/01-mimari-ve-plan.md
+// Dosya içeriği DB'de tutulmaz: StorageProvider (yerel disk / S3) + storageKey.
+// Kişisel veri alanı eklenmez; sahip/yükleyen mevcut User FK'leridir.
+// ==========================================
+
+enum DocumentClassification {
+  PUBLIC // Halka Açık
+  INTERNAL // Kurum İçi
+  CONFIDENTIAL // Gizli
+  SECRET // Çok Gizli
+}
+
+enum DocumentStatus {
+  DRAFT
+  IN_REVIEW
+  APPROVED
+  PUBLISHED
+  ARCHIVED
+}
+
+enum DocumentType {
+  POLICY
+  PROCEDURE
+  REGULATION
+  STANDARD
+  CONTRACT
+  GUIDELINE
+  REPORT
+  OTHER
+}
+
+enum DocScanStatus {
+  PENDING // taranmayı bekliyor (karantinada)
+  CLEAN // temiz — kullanılabilir
+  INFECTED // zararlı bulundu — karantinada kalır, kullanılamaz
+  ERROR // tarama başarısız (tekrar denenecek / yönetici incelemesi)
+}
+
+enum DocExtractStatus {
+  PENDING
+  DONE
+  FAILED
+  UNSUPPORTED
+}
+
+enum DocStorageZone {
+  QUARANTINE
+  CLEAN
+}
+
+enum DocJobStatus {
+  QUEUED
+  RUNNING
+  DONE
+  FAILED
+  CANCELLED
+}
+
+model Document {
+  id               String                 @id @default(cuid())
+  code             String                 @unique // backend üretir: DOC-2026-0001
+  title            String
+  description      String?                @db.Text
+  docType          DocumentType           @default(OTHER)
+  category         String?
+  tags             String[]               @default([])
+  classification   DocumentClassification @default(INTERNAL)
+  status           DocumentStatus         @default(DRAFT)
+  owner            User                   @relation("DocumentOwner", fields: [ownerId], references: [id])
+  ownerId          String
+  directorate      Directorate?           @relation("DocumentDirectorate", fields: [directorateId], references: [id], onDelete: SetNull)
+  directorateId    String?
+  effectiveDate    DateTime?
+  reviewDate       DateTime?
+  currentVersion   DocumentVersion?       @relation("DocumentCurrentVersion", fields: [currentVersionId], references: [id], onDelete: SetNull)
+  currentVersionId String?                @unique
+  createdBy        User                   @relation("DocumentCreatedBy", fields: [createdById], references: [id])
+  createdById      String
+  deletedAt        DateTime?
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+
+  versions DocumentVersion[] @relation("DocumentVersions")
+  access   DocumentAccess[]
+
+  @@index([status])
+  @@index([classification])
+  @@index([ownerId])
+  @@index([directorateId])
+  @@index([deletedAt])
+}
+
+model DocumentVersion {
+  id            String           @id @default(cuid())
+  document      Document         @relation("DocumentVersions", fields: [documentId], references: [id], onDelete: Restrict)
+  documentId    String
+  versionNo     Int
+  fileName      String // sanitize edilmiş orijinal ad (yalnız görüntüleme)
+  extension     String
+  mimeType      String // içerikten (magic byte) tespit edilen tür
+  sizeBytes     Int
+  sha256        String
+  storageKey    String           @unique // rastgele; kullanıcı girdisi içermez
+  storageZone   DocStorageZone   @default(QUARANTINE)
+  scanStatus    DocScanStatus    @default(PENDING)
+  scanDetail    String? // ör. imza adı; iç hata metni değil
+  scannedAt     DateTime?
+  extractStatus DocExtractStatus @default(PENDING)
+  extractError  String?
+  pageCount     Int?
+  charCount     Int?
+  changeNote    String?
+  uploadedBy    User             @relation("DocVersionUploadedBy", fields: [uploadedById], references: [id])
+  uploadedById  String
+  createdAt     DateTime         @default(now())
+
+  currentOf Document?       @relation("DocumentCurrentVersion")
+  chunks    DocumentChunk[]
+
+  @@unique([documentId, versionNo])
+  @@index([sha256])
+  @@index([scanStatus])
+}
+
+/// Çıkarılmış ve normalize edilmiş metin parçaları — tam metin arama ve karşılaştırma girdisi.
+model DocumentChunk {
+  id          String          @id @default(cuid())
+  version     DocumentVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  versionId   String
+  seq         Int
+  sectionPath String? // ör. "3.2.a"
+  heading     String?
+  page        Int?
+  text        String          @db.Text
+
+  @@unique([versionId, seq])
+}
+
+/// Nesne düzeyi ek erişim (sahip ve direktörlük dışındaki kişi/birimler).
+model DocumentAccess {
+  id            String       @id @default(cuid())
+  document      Document     @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  documentId    String
+  user          User?        @relation("DocAccessUser", fields: [userId], references: [id], onDelete: Cascade)
+  userId        String?
+  directorate   Directorate? @relation("DocAccessDirectorate", fields: [directorateId], references: [id], onDelete: Cascade)
+  directorateId String?
+  canEdit       Boolean      @default(false)
+  createdById   String
+  createdAt     DateTime     @default(now())
+
+  @@index([documentId])
+  @@index([userId])
+  @@index([directorateId])
+}
+
+/// Arka plan işleri — PostgreSQL kuyruğu (FOR UPDATE SKIP LOCKED).
+model DocJob {
+  id          String       @id @default(cuid())
+  type        String // SCAN | EXTRACT | COMPARE | CLEANUP_TEMP ...
+  payload     Json
+  status      DocJobStatus @default(QUEUED)
+  attempts    Int          @default(0)
+  maxAttempts Int          @default(5)
+  runAfter    DateTime     @default(now())
+  lockedAt    DateTime?
+  lockedBy    String?
+  progress    Int          @default(0)
+  error       String? // kullanıcıya gösterilebilir özet; iç detay log'da
+  result      Json?
+  createdBy   User?        @relation("DocJobCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdById String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  finishedAt  DateTime?
+
+  @@index([status, runAfter])
+  @@index([type])
+}
+
+/// Modül parametreleri (yönetici ekranından düzenlenir; varsayılanlar kodda).
+model DocSetting {
+  key         String   @id
+  value       Json
+  updatedById String?
+  updatedAt   DateTime @updatedAt
 }
