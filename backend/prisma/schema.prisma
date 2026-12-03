@@ -1495,7 +1495,9 @@ model Action {
   // Action always belongs to a Finding (iş kuralı)
   // Bulgu kaynaklı aksiyonlarda dolu; MANUEL aksiyon planında (bulgudan bağımsız) boştur.
   // Manuel ve bulgu kaynaklı aksiyonlar aynı onay, takip ve durum altyapısını kullanır.
-  finding   Finding? @relation(fields: [findingId], references: [id])
+  // Veritabanındaki kural RESTRICT (baseline migration): aksiyonu olan bulgu fiziksel silinemez; bulgular iptal/işaretleme ile
+  // silinir. Şema bunu belirtmediği için Prisma varsayılanı SetNull ile CI şema uyuşmazlığı (drift) veriyordu.
+  finding   Finding? @relation(fields: [findingId], references: [id], onDelete: Restrict)
   findingId String?
   title     String? // Manuel aksiyon planı başlığı (bulgu kaynaklı eski kayıtlarda boş olabilir)
 
