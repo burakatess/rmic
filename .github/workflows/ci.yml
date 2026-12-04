@@ -72,6 +72,9 @@ jobs:
         run: npm run test -- --passWithNoTests
 
       - name: E2E Tests (izole PostgreSQL)
+        # Paket tek süreçte koşar; varsayılan ~2 GB heap, e2e dosyası arttıkça yetmedi (OOM, çıkış 134).
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
         run: npm run test:e2e -- --runInBand
 
       - name: Build
