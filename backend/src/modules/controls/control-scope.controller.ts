@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Delete, Body, Param, Query, UseGuards, ParseIntPipe } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Body, Param, Query, UseGuards, ParseIntPipe, ForbiddenException } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { ControlScopeService } from './control-scope.service';
 import { ControlDashboardService } from './control-dashboard.service';
@@ -73,7 +73,8 @@ export class ControlScopeController {
 
     @Post('scope/bulk')
     @Roles('SYSTEM_ADMIN', 'RISK_CONTROL_MANAGER')
-    async bulkAddScope(@Body() dto: BulkAddScopeDto, @CurrentUser('id') userId: string) {
+    async bulkAddScope(@Body() dto: BulkAddScopeDto, @CurrentUser('id') userId: string, @CurrentUser('role') role: string) {
+        this.assertRetrospectiveOverride(dto, role);
         return this.scopeService.bulkAddScope(dto, userId);
     }
 
@@ -112,8 +113,15 @@ export class ControlScopeController {
 
     @Post(':id/scope')
     @Roles('SYSTEM_ADMIN', 'RISK_CONTROL_MANAGER')
-    async addScope(@Param('id') id: string, @Body() dto: AddScopeDto, @CurrentUser('id') userId: string) {
+    async addScope(@Param('id') id: string, @Body() dto: AddScopeDto, @CurrentUser('id') userId: string, @CurrentUser('role') role: string) {
+        this.assertRetrospectiveOverride(dto, role);
         return this.scopeService.addScope(id, dto, userId);
+    }
+
+    private assertRetrospectiveOverride(dto: { includePastPeriods?: boolean; dryRun?: boolean }, role: string) {
+        if (dto.includePastPeriods && !dto.dryRun && role !== 'SYSTEM_ADMIN') {
+            throw new ForbiddenException('Geçmiş dönem testleri için yıllık plan onayı gereklidir.');
+        }
     }
 
     // Doğrudan kaldırma YOK: yönetici onaylı silme talebi oluşturur (onay: /deletion-requests).

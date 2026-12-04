@@ -36,7 +36,7 @@ describe('E2E — BTİK yıllık planlama: 24 iş senaryosu', () => {
     const draftItems = async (year: number, items: any[], status = 201, who = 'mgr') => {
         const w = await ws(year);
         const r = await http().post(`/controls/annual-plan/${year}/draft/items?scope=ORG`).set(as(who)).send({ expectedRevision: w.draftRevision, items });
-        if (status) expect(r.status).toBe(status);
+        if (status) expect({ status: r.status, message: r.body?.message }).toMatchObject({ status });
         return r;
     };
     const approveAndApply = async (year: number) => {
@@ -173,10 +173,17 @@ describe('E2E — BTİK yıllık planlama: 24 iş senaryosu', () => {
         const ap = await http().post(`/controls/annual-plan/${Y1}/apply`).set(as('mgr')).send({ expectedRevision: w.draftRevision }).expect(201);
         expect(ap.body.applied).toBe(true);
         expect(await prisma.annualPlanRevision.count({ where: { year: Y1, status: 'APPLIED' } })).toBe(1);
-        // Görevler: günlük yok; haftalık 50 değil — haftalık görevler tüm Cumalar (52/53) için dönem anahtarıyla üretilir, tatile denk geleni bir önceki iş gününe kayar
+        // Günlük ve haftalık uygulamalar kapasitede gerçek sıklığıyla, operasyonel planda ayda bir testle temsil edilir.
         const novTask = await prisma.controlTest.findFirst({ where: { controlId: ctl.C4, year: Y1, periodKey: 'M11' } });
         expect(novTask!.plannedDate.getDate()).toBe(29);
-        expect(await prisma.controlTest.count({ where: { controlId: ctl.C1, year: Y1 } })).toBe(0);
+        for (const controlId of [ctl.C1, ctl.C2, ctl.C3]) {
+            const code = (await prisma.control.findUniqueOrThrow({ where: { id: controlId } })).controlId;
+            const tests = await prisma.controlTest.findMany({ where: { controlId, year: Y1 }, orderBy: { testSequence: 'asc' } });
+            expect(tests.map(row => row.testNo)).toEqual(Array.from({ length: 12 }, (_, i) => `${Y1}-${code}-T${i + 1}`));
+            expect(new Set(tests.map(row => row.planningOccurrenceId)).size).toBe(12);
+        }
+        expect(await prisma.controlTest.count({ where: { controlId: ctl.C5, year: Y1 } })).toBe(2);
+        expect(await prisma.controlTest.count({ where: { controlId: ctl.C6, year: Y1 } })).toBe(1);
         mark(15, 'İncelemede taslak düzenlenemedi; gönderen ve AUDITOR onaylayamadı (403); onaylı yılın parametresi değiştirilemedi (400); revizyon kaydı oluştu.');
         mark(21, (results[21] ?? '') + ' 30 Kasım tatil → Kasım görevi 29 Kasım.');
     });
@@ -369,6 +376,7 @@ describe('E2E — BTİK yıllık planlama: 24 iş senaryosu', () => {
         await prisma.controlTest.update({ where: { id: feb.id }, data: { status: 'ONAYLANDI', completedAt: new Date(), approvedAt: new Date(), resultText: 'Tamamlandı' } });
         const finding = await prisma.finding.create({ data: { findingId: 'B-E2E-1', description: 'Örnek bulgu', impact: 'Orta', severity: 'MEDIUM', controlTestId: feb.id, controlId: ctl.C4 } }).catch(() => null);
         const tasksBefore = await prisma.controlTest.count({ where: { year: Y1 } });
+        const waiting = await prisma.controlTest.findFirstOrThrow({ where: { controlId: ctl.C4, year: Y1, periodKey: 'M05' } });
         // 1) değişiklik olmadan aynı dağıtımı tekrar öner/uygula: deterministik + 0 yeni görev
         const s1 = (await http().post(`/controls/planning/${Y1}/suggest-months`).set(as('mgr')).send({ controlIds: [ctl.C4, ctl.C5] }).expect(201)).body;
         const s2 = (await http().post(`/controls/planning/${Y1}/suggest-months`).set(as('mgr')).send({ controlIds: [ctl.C4, ctl.C5] }).expect(201)).body;
@@ -383,6 +391,8 @@ describe('E2E — BTİK yıllık planlama: 24 iş senaryosu', () => {
         expect((revs[1].items as any[]).find((i) => i.controlId === ctl.C4).months).toEqual([3, 6, 9, 12]);
         const febAfter = await prisma.controlTest.findUniqueOrThrow({ where: { id: feb.id } });
         expect(febAfter.status).toBe('ONAYLANDI');
+        const moved = await prisma.controlTest.findUniqueOrThrow({ where: { id: waiting.id } });
+        expect(moved).toMatchObject({ testNo: waiting.testNo, planningOccurrenceId: waiting.planningOccurrenceId, periodKey: 'M06' });
         if (finding) expect((await prisma.finding.findUniqueOrThrow({ where: { id: finding.id } })).controlTestId).toBe(feb.id);
         const c4 = await prisma.controlTest.findMany({ where: { controlId: ctl.C4, year: Y1 }, select: { periodKey: true, status: true } });
         const active = c4.filter((t) => !['KAPSAM_DISI', 'IPTAL'].includes(t.status)).map((t) => t.periodKey).sort();
@@ -391,10 +401,10 @@ describe('E2E — BTİK yıllık planlama: 24 iş senaryosu', () => {
         // 3) aynı planı değişiklik olmadan yeniden onaylatmak mümkün değil (boş plan) → mükerrer görev riski yok
         const w = await ws(Y1);
         await http().post(`/controls/annual-plan/${Y1}/submit`).set(as('mgr')).send({ expectedRevision: w.draftRevision }).expect(400);
-        expect(await prisma.controlTest.count({ where: { year: Y1 } })).toBe(tasksBefore + 4);
+        expect(await prisma.controlTest.count({ where: { year: Y1 } })).toBe(tasksBefore + 1);
         mark(16, 'Revizyon 2 uygulandı; revizyon 1 (Şub/May/Ağu/Kas) SUPERSEDED olarak korundu.');
         mark(17, 'Dağıtım önerisi iki çalıştırmada aynı; dönem anahtarları tekil, değişiklik yokken yeniden onay/uygulama reddedildi.');
-        mark(23, 'Onaylı Şubat görevi ve bağlı bulgu korundu; bekleyen May/Ağu/Kas kapsam dışı, Mar/Haz/Eyl/Ara yeni görev.');
+        mark(23, 'Onaylı Şubat görevi ve bağlı bulgu korundu; bekleyen May/Ağu/Kas kimliğiyle taşındı, Mart için yeni görev oluşturuldu.');
         mark(18, `Görev–bulgu ilişkisi ${finding ? 'korundu' : '(bulgu modeli zorunlu alan nedeniyle oluşturulamadı; görev durumu korundu)'}; maker-checker uçları değişmedi.`);
     });
 

@@ -96,10 +96,10 @@ function ImportExportContent() {
             let prefill: Record<string, unknown>[] | undefined;
             let links: Record<string, unknown>[] | undefined;
             if (withData && k === 'CONTROL_INVENTORY') {
-                const inv = await planningApi.inventoryExport();
+                const inv = await planningApi.inventoryExport(year);
                 const pn = (g: string, c: string | null) => (c ? ref.params.find((p: any) => p.group === g && p.code === c)?.name ?? c : '');
                 prefill = inv.map((c) => ({
-                    'İşlem Türü': 'GÜNCELLE', 'Kontrol Kodu': c.controlCode, 'Kontrol Tanımı': c.description, 'GMY': c.gmy, 'Direktörlük': c.directorate, 'Birim': c.orgUnit,
+                    'İşlem Türü': 'GÜNCELLE', 'Kontrol Kodu': c.controlCode, 'Kontrol Adı': c.name, 'Kontrol Tanımı': c.description, 'GMY': c.gmy, 'Direktörlük': c.directorate, 'Birim': c.orgUnit,
                     'Kontrol Alanı': pn('ALAN', c.areaCode), 'Kontrol Alt Alanı': pn('ALTALAN', c.subAreaCode), 'Kontrol Türü': pn('TUR', c.kindCode), 'Kontrol Niteliği': NATURE_LABEL[c.nature] ?? '', 'Kontrol Yöntemi': pn('YONTEM', c.methodCode),
                     'Kontrol Sıklığı': FREQ_LABEL[c.frequency] ?? c.frequency, 'Teknik Derinlik': c.technicalDepth ?? '',
                     'Hazırlık Süresi (Saat)': c.prepHours ?? '', 'Uygulama Süresi (Saat)': c.execHours ?? '', 'Değerlendirme Süresi (Saat)': c.evalHours ?? '', 'İkinci Kontrolcü Süresi (Saat)': c.secondReviewHours ?? '',
@@ -121,7 +121,7 @@ function ImportExportContent() {
             }
             if (withData && k === 'ANNUAL_PLAN' && data) {
                 prefill = data.rows.filter((r) => r.inScope).map((r) => ({
-                    'İşlem Türü': 'GÜNCELLE', 'Kontrol Kodu': r.controlCode, 'Kontrol Sıklığı': FREQ_LABEL[r.frequency] ?? r.frequency, 'Planlanan Aylar': r.months.join(','),
+                    'İşlem Türü': 'GÜNCELLE', 'Kontrol Kodu': r.code, 'Kontrol Sıklığı': FREQ_LABEL[r.frequency] ?? r.frequency, 'Planlanan Aylar': r.months.join(','),
                     'Teknik Derinlik': (r.yearOverrides.technicalDepth as number) ?? '',
                     'Birinci Kontrolcü': r.assigneeId ? data.lookups.users[r.assigneeId]?.email ?? '' : '', 'İkinci Kontrolcü': r.secondControllerId ? data.lookups.users[r.secondControllerId]?.email ?? '' : '',
                     'Geçerlilik Başlangıcı': trDate(r.plannedStartDate), 'Geçerlilik Bitişi': trDate(r.plannedEndDate), 'Planlama Notu': r.planningNote ?? '',

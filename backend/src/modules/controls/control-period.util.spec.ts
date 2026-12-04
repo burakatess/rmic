@@ -103,8 +103,9 @@ describe('computeScopePeriods — referenceMonth ile genişletme', () => {
         expect(monthly).toHaveLength(12);
         expect(monthly.map(p => p.periodKey)[0]).toBe('M01');
 
-        const daily = computeScopePeriods('DAILY', 2026, { referenceMonth: 5 });
-        expect(daily).toEqual([]);
+        for (const frequency of ['DAILY', 'WEEKLY'] as const) {
+            expect(computeScopePeriods(frequency, 2026, { referenceMonth: 5 })).toEqual(monthly);
+        }
 
         const adhoc = computeScopePeriods('AD_HOC', 2026, { referenceMonth: 5, controlDate: new Date(2026, 3, 15) });
         expect(adhoc[0].periodKey).toBe('ADHOC');

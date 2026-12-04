@@ -8,15 +8,15 @@ import { namers } from './planning-format';
 
 const YEAR_KEY = 'rmic.planning.year';
 
-/** Kontrol Yönetimi'nin ortak planlama yılı: URL (?year=) > son seçim (tarayıcı) > gelecek yıl. */
+/** Kontrol Yönetimi'nin ortak planlama yılı: URL (?year=) > son seçim (tarayıcı) > takvim yılı. */
 export function readPlanningYear(search: URLSearchParams | null): number {
     const q = Number(search?.get('year'));
-    if (q >= 2000 && q <= 2100) return q;
+    if (Number.isInteger(q) && q >= 2000 && q <= 2100) return q;
     try {
         const s = Number(typeof window !== 'undefined' ? window.localStorage.getItem(YEAR_KEY) : null);
-        if (s >= 2000 && s <= 2100) return s;
+        if (Number.isInteger(s) && s >= 2000 && s <= 2100) return s;
     } catch { /* tarayıcı depolaması kapalı olabilir */ }
-    return new Date().getFullYear() + 1;
+    return new Date().getFullYear();
 }
 
 export function rememberPlanningYear(year: number) {
@@ -63,11 +63,12 @@ export function PlanningProvider({ children }: { children: React.ReactNode }) {
 
     useEffect(() => {
         const q = Number(search?.get('year'));
-        if (q >= 2000 && q <= 2100) setYearState(q);
+        if (Number.isInteger(q) && q >= 2000 && q <= 2100) setYearState(q);
     }, [search]);
 
     const reload = useCallback(async () => {
         const id = ++requestId.current;
+        setData(previous => previous?.year === year && previous.mode === mode ? previous : null);
         setLoading(true);
         setError(null);
         try {

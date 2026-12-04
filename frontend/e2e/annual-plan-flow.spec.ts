@@ -55,7 +55,7 @@ test('yıllık plan: hazırla → gönder → başka yönetici onaylar → uygul
 
     await json(await request.put(`${API}/controls/${control!.id}`, {
         headers: auth(adminToken),
-        data: { frequency: 'ANNUAL', technicalDepth: 2, prepHours: 1.5, kindCode: 'TUR02' },
+        data: { planningYear: new Date().getFullYear(), frequency: 'ANNUAL', technicalDepth: 2, prepHours: 1.5, kindCode: 'TUR02' },
     }));
     await gotoStable(admin, '/controls');
     await expect(admin.getByRole('navigation', { name: 'Kontrol Yönetimi' }).getByRole('link', { name: 'Yıllık Plan' })).toBeVisible();
@@ -80,10 +80,10 @@ test('yıllık plan: hazırla → gönder → başka yönetici onaylar → uygul
     await expect(inventory.getByRole('columnheader', { name: 'Birim', exact: true })).toBeVisible();
     await admin.getByText('Kolonlar', { exact: true }).click();
     await row.getByRole('checkbox').check();
-    await admin.getByRole('button', { name: /Kontrolü Plan Taslağına Al/ }).click();
+    await admin.getByRole('button', { name: 'Yıllık BT İç Kontrol Planını Üret' }).click();
     await admin.getByRole('dialog').getByLabel('Plan yılı').fill(String(YEAR));
-    await admin.getByRole('button', { name: 'Taslağa al ve planı aç' }).click();
-    await expect(admin).toHaveURL(new RegExp(`/controls/annual-plan\\?year=${YEAR}`));
+    await admin.getByRole('button', { name: 'Taslağa al ve takvimi aç' }).click();
+    await expect(admin).toHaveURL(new RegExp(`/controls/planning/calendar\\?year=${YEAR}`));
     const beforeApply = await json<{ yearScopes: Array<{ year: number }> }>(
         await request.get(`${API}/controls/${control!.id}`, { headers: auth(adminToken) }));
     expect(beforeApply.yearScopes.some(scope => scope.year === YEAR)).toBe(false);
@@ -96,6 +96,20 @@ test('yıllık plan: hazırla → gönder → başka yönetici onaylar → uygul
             items: [{ controlId: control!.id, inScope: true, frequency: 'QUARTERLY', referenceMonth: 2, assigneeId: me.id, secondControllerId: mgr.id, reason: 'Playwright plan akışı' }],
         },
     }));
+
+    await gotoStable(admin, `/controls/planning/calendar?year=${YEAR}`);
+    const calendarRow = admin.getByRole('row').filter({ hasText: `${YEAR}-${control!.controlId}` });
+    const february = calendarRow.getByRole('cell').nth(3);
+    const march = calendarRow.getByRole('cell').nth(4);
+    await expect(february).toHaveAttribute('data-occurrence-id', /.+/);
+    const periodId = await february.getAttribute('data-occurrence-id');
+    await calendarRow.getByTitle(/^Şubat:/).dragTo(march);
+    await expect(admin.getByRole('dialog').getByLabel('İlk uygulama ayı')).toHaveValue('3');
+    await admin.getByRole('dialog').getByRole('button', { name: 'Taslağa kaydet' }).click();
+    await expect(calendarRow.getByTitle(/^Mart:/)).toBeVisible();
+    await expect(march).toHaveAttribute('data-occurrence-id', periodId!);
+    await admin.getByRole('button', { name: 'Geri al', exact: true }).click();
+    await expect(calendarRow.getByTitle(/^Şubat:/)).toBeVisible();
 
     await gotoStable(admin, `/controls/annual-plan?year=${YEAR}`);
     await expect(admin.getByTestId('plan-stepper').getByText('Taslak')).toBeVisible();
@@ -132,7 +146,7 @@ test('yıllık plan: hazırla → gönder → başka yönetici onaylar → uygul
 
     // ── 4) Onaylı plan uygulanır ────────────────────────────────────────────────────────
     await manager.getByRole('button', { name: 'Görev Önizlemesini Aç' }).click();
-    await manager.getByRole('button', { name: 'Planı Uygula ve Görevleri Oluştur' }).click();
+    await manager.getByRole('button', { name: 'Kontrol Testlerini Üret' }).click();
     await expect(manager.getByTestId('plan-stepper')).toHaveAttribute('data-status', 'APPLIED');
     const scopeVersion = async () => {
         const c = await json<{ yearScopes: Array<{ year: number; controlVersion: number | null }> }>(await request.get(`${API}/controls/${control!.id}`, { headers: auth(adminToken) }));
@@ -149,7 +163,7 @@ test('yıllık plan: hazırla → gönder → başka yönetici onaylar → uygul
     };
     expect(await versionFlag()).toBe(0);
 
-    await gotoStable(admin, `/controls/${control!.id}`);
+    await gotoStable(admin, `/controls/${control!.id}?year=${new Date().getFullYear()}`);
     const classification = admin.getByRole('region', { name: 'Sınıflandırma ve süreler' });
     await expect(classification.getByText('Operasyonel', { exact: true })).toBeVisible();
     await expect(classification.getByText('Hazırlık (s)', { exact: true })).toBeVisible();
@@ -158,11 +172,11 @@ test('yıllık plan: hazırla → gönder → başka yönetici onaylar → uygul
 
     // ── 5) Ana kontrol güncellenir (tanım değişimi → sürüm artar) ─────────────────────
     await gotoStable(admin, `/controls/${control!.id}/edit`);
-    await expect(admin.getByLabel('Kontrol Adı')).toHaveCount(0);
+    await expect(admin.getByLabel('Kontrol adı')).toBeVisible();
     await expect(admin.getByLabel('Otomasyon durumu')).toHaveCount(0);
     await expect(admin.getByLabel('Optimizasyon grubu')).toHaveCount(0);
     await admin.getByLabel('Kontrol Niteliği').selectOption('CORRECTIVE');
-    await expect(admin.getByLabel('Geçerlilik başlangıcı')).toHaveAttribute('aria-describedby', 'control-validity-help');
+    await expect(admin.getByLabel('Geçerlilik başlangıcı')).toHaveCount(0);
     await expect(admin.getByLabel('Kontrol önceliği', { exact: true })).toHaveCount(0);
     await admin.getByPlaceholder('Kontrolün kapsamı ve amacını detaylandırın...').fill('Yeni sürümü tetikleyen güncellenmiş kontrol tanımı');
     await admin.getByRole('button', { name: 'Değişiklikleri Kaydet' }).click();

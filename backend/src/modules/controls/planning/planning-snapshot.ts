@@ -6,7 +6,7 @@ export const isoDay = (d: Date | string | null | undefined) => (d ? new Date(d).
 
 export const SNAPSHOT_CONTROL_INCLUDE = {
     directorateRel: { select: { id: true, name: true, gmyId: true } },
-    risks: { select: { riskId: true } },
+    risks: { select: { riskId: true, mappingType: true } },
     regulations: { select: { articleId: true } },
 } as const;
 
@@ -18,7 +18,7 @@ export function controlSnapshot(c: any): Record<string, unknown> {
         evalHours: c.evalHours ?? null, secondReviewHours: c.secondReviewHours ?? null, secondReviewRequired: c.secondReviewRequired ?? null,
         automation: c.automation ?? null, automationPotential: c.automationPotential ?? null, automationType: c.automationType ?? null,
         automationDetail: c.automationDetail ?? null, optimizationGroupId: c.optimizationGroupId ?? null,
-        riskIds: (c.risks || []).map((r: any) => r.riskId), regulationArticleIds: (c.regulations || []).map((r: any) => r.articleId), hasMehaz: !!String(c.mehaz || '').trim(),
+        riskMappings: (c.risks ?? []).map((r: any) => ({ riskId: r.riskId, mappingType: r.mappingType ?? 'PRIMARY' })), riskIds: (c.risks || []).map((r: any) => r.riskId), regulationArticleIds: (c.regulations || []).map((r: any) => r.articleId), hasMehaz: !!String(c.mehaz || '').trim(),
         version: c.version ?? null,
     };
 }
@@ -38,4 +38,37 @@ export function versionSnapshot(c: any): Record<string, unknown> {
         out[f] = v instanceof Date ? v.toISOString() : v ?? null;
     }
     return out;
+}
+
+export function inventoryDefinition(control: Record<string, any>) {
+    return {
+        ...controlSnapshot(control),
+        ...versionSnapshot(control),
+        directorate: control.directorate ?? null,
+        notes: control.notes ?? null,
+        contactPersonId: control.contactPersonId ?? null,
+        controlPeriod: control.controlPeriod ?? null,
+        controlDate: control.controlDate ? new Date(control.controlDate).toISOString() : null,
+    };
+}
+
+/** Eşleştirmeler ilişki bazlı erişim kurallarıyla ayrı okunur. */
+export function inventoryFields(definition: unknown) {
+    const { riskIds: _riskIds, riskMappings: _riskMappings, regulationArticleIds: _articles, ...fields } =
+        definition as Record<string, unknown>;
+    return fields;
+}
+
+export interface AnnualRiskMapping {
+    riskId: string;
+    mappingType: string;
+}
+
+export function annualMappings(definition: unknown) {
+    const value = definition as { riskIds?: string[]; riskMappings?: AnnualRiskMapping[]; regulationArticleIds?: string[] };
+    const mapping = new Map(value.riskMappings?.map(row => [row.riskId, row]));
+    return {
+        risks: (value.riskIds ?? []).map(riskId => mapping.get(riskId) ?? { riskId, mappingType: 'PRIMARY' }),
+        articles: value.regulationArticleIds ?? [],
+    };
 }

@@ -548,7 +548,7 @@ class ApiClient {
     }
 
     async saveTestDraft(testId: string, data: {
-        resultText?: string; evidenceSummary?: string; findingStatus?: string | null;
+        resultText?: string; evidenceSummary?: string; findingStatus?: string | null; actualHours?: number | null;
         stepObservations?: unknown[]; contentVersion: number;
     }) {
         return this.request<any>(`/controls/tests/${testId}/draft`, { method: 'PATCH', body: data });
@@ -669,8 +669,8 @@ class ApiClient {
         return this.listEndpoint('/controls', params);
     }
 
-    async getControl(id: string) {
-        return this.request(`/controls/${id}`);
+    async getControl(id: string, planningYear?: number) {
+        return this.request(`/controls/${id}${planningYear === undefined ? '' : `?planningYear=${planningYear}`}`);
     }
 
     async createControl(data: unknown) {
@@ -795,12 +795,12 @@ class ApiClient {
         return this.request(`/controls/annual-plan/${year}/draft/discard`, { method: 'POST' });
     }
 
-    async previewAnnualPlanApply(year: number): Promise<AnnualPlanPreview> {
-        return this.request<AnnualPlanPreview>(`/controls/annual-plan/${year}/preview`, { method: 'POST' });
+    async previewAnnualPlanApply(year: number, controlIds?: string[]): Promise<AnnualPlanPreview> {
+        return this.request<AnnualPlanPreview>(`/controls/annual-plan/${year}/preview`, { method: 'POST', body: controlIds?.length ? { controlIds } : undefined });
     }
 
-    async applyAnnualPlan(year: number, expectedRevision: number, assignmentDecisions: AnnualPlanAssignmentDecision[] = []): Promise<AnnualPlanApplyResult> {
-        return this.request<AnnualPlanApplyResult>(`/controls/annual-plan/${year}/apply`, { method: 'POST', body: { expectedRevision, assignmentDecisions } });
+    async applyAnnualPlan(year: number, expectedRevision: number, assignmentDecisions: AnnualPlanAssignmentDecision[] = [], controlIds?: string[]): Promise<AnnualPlanApplyResult> {
+        return this.request<AnnualPlanApplyResult>(`/controls/annual-plan/${year}/apply`, { method: 'POST', body: { expectedRevision, assignmentDecisions, controlIds } });
     }
 
     async submitAnnualPlan(year: number, expectedRevision: number, note?: string, assignmentDecisions: AnnualPlanAssignmentDecision[] = []) {
@@ -869,6 +869,12 @@ class ApiClient {
     }
     async setTestFindingLinks(testId: string, findingIds: string[]) {
         return this.request<{ findingIds: string[] }>(`/controls/tests/${testId}/finding-links`, { method: 'PUT', body: { findingIds } });
+    }
+
+    async updateAnnualControlMapping(controlId: string, data: {
+        planningYear: number; kind: 'RISK' | 'REGULATION'; targetId: string; linked: boolean; mappingType?: 'PRIMARY' | 'SECONDARY';
+    }) {
+        return this.request<{ linked: boolean }>(`/controls/${controlId}/annual-mappings`, { method: 'PUT', body: data });
     }
 
     async mapControlRisk(controlId: string, riskId: string, mappingType?: string) {

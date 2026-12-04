@@ -5,6 +5,7 @@ import api from '@/lib/api';
 
 jest.mock('next/navigation', () => ({
     useRouter: () => ({ push: jest.fn(), back: jest.fn() }),
+    useSearchParams: () => new URLSearchParams('year=2027'),
 }));
 
 jest.mock('@/lib/api', () => ({
@@ -28,8 +29,7 @@ describe('Yeni kontrol kayıt güvenliği', () => {
 
     it('çift tıklamada yalnız bir create isteği gönderir', async () => {
         render(<ToastProvider><NewControlPage /></ToastProvider>);
-        fireEvent.change(screen.getByPlaceholderText('BTK.0001'), { target: { value: 'BTK.9999' } });
-        // Ayrı "Kontrol Adı" alanı yok; ad backend'de kontrol tanımından türetilir.
+        fireEvent.change(screen.getByLabelText('Kontrol adı'), { target: { value: 'Ayrıcalıklı Hesap' } });
         fireEvent.change(screen.getByPlaceholderText('Kontrolün kapsamı ve amacını detaylandırın...'), { target: { value: 'Ayrıcalıklı Hesap Gözden Geçirmesi' } });
         const option = await screen.findByRole('option', { name: 'Test Direktörlüğü' });
         fireEvent.change(option.parentElement as HTMLSelectElement, { target: { value: 'dir-1' } });
@@ -39,12 +39,13 @@ describe('Yeni kontrol kayıt güvenliği', () => {
         fireEvent.click(save);
 
         await waitFor(() => expect(api.createControl).toHaveBeenCalledTimes(1));
-        expect(api.createControl).toHaveBeenCalledWith(expect.objectContaining({ controlId: 'BTK.9999', description: 'Ayrıcalıklı Hesap Gözden Geçirmesi', directorateId: 'dir-1' }));
+        expect(api.createControl).toHaveBeenCalledWith(expect.objectContaining({ planningYear: 2027, name: 'Ayrıcalıklı Hesap', description: 'Ayrıcalıklı Hesap Gözden Geçirmesi', directorateId: 'dir-1' }));
         expect(api.createControl).toHaveBeenCalledWith(expect.not.objectContaining({
             dueDate: expect.anything(),
             status: expect.anything(),
             isActive: expect.anything(),
         }));
+        expect((api.createControl as jest.Mock).mock.calls[0][0]).not.toHaveProperty('controlId');
         expect(save).toBeDisabled();
     });
 });

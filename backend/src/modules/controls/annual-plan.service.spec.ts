@@ -76,10 +76,10 @@ describe('computeWorkload — Madde 24 kabul testleri', () => {
         expect(withMonth.missingScheduleCount).toBe(0);
     });
 
-    it('DAILY otomatik task üretmez, ayrı sayılır (dailyExcludedCount)', () => {
-        const result = computeWorkload([row('DAILY')], 2026);
-        expect(result.totalTasks).toBe(0);
-        expect(result.dailyExcludedCount).toBe(1);
+    it.each(['DAILY', 'WEEKLY'] as const)('%s için ayda bir operasyonel görev sayar', (frequency) => {
+        const result = computeWorkload([row(frequency)], 2026);
+        expect(result.totalTasks).toBe(12);
+        expect(result.byMonth).toEqual(Array(12).fill(1));
     });
 
     it('Artık yıl doğru işlenir (Şubat 29 gün, ay bazlı dağılım bozulmaz)', () => {
