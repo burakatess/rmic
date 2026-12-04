@@ -591,7 +591,7 @@ function ControlInventory() {
             </Modal>
             <Modal open={deleteOpen} onClose={() => !deleting && setDeleteOpen(false)} size="md"
                 title={`${selectedRows.size} kontrol için silme talebi`}
-                description="Yalnız geçmişi olmayan kontrol silinebilir (başlamış/tamamlanmış testi, bulgusu veya aksiyonu yok); öyleyse kontrolü pasifleştirin. Talep yönetici onayına gider; onaylanınca başlamamış testler ve dönem kontrolleri iptal edilir, kayıt denetim için korunur."
+                description="Altında test olsa da kontrol silinebilir; yalnız bulgusu veya aksiyonu olan kontrol silinmez (onu pasifleştirin). Talep yönetici onayına gider; onaylanınca kontrolün tüm testleri (durumu ne olursa olsun) ve dönem kontrolleri iptal edilir, kayıtlar denetim için korunur."
                 footer={<div className="flex justify-end gap-2">
                     <Button variant="outline" size="sm" onClick={() => setDeleteOpen(false)} disabled={deleting}>Vazgeç</Button>
                     <Button variant="danger" size="sm" loading={deleting} disabled={!deleteReason.trim()} onClick={submitDeleteRequests}>Silme talebi gönder</Button>

@@ -39,7 +39,7 @@ export function DeletionRequestButton({ type, id, code, pending, onDone, size = 
             <Modal open={open} onClose={() => !busy && setOpen(false)} size="md"
                 title={`${code} için silme talebi`}
                 description={type === 'CONTROL'
-                    ? 'Yalnız geçmişi olmayan kontrol silinebilir (başlamış/tamamlanmış testi, bulgusu veya aksiyonu yok); öyleyse kontrolü pasifleştirin. Talep yönetici onayına gider; onaylanınca başlamamış testler ve dönem kontrolleri iptal edilir, kayıt denetim için korunur.'
+                    ? 'Altında test olsa da kontrol silinebilir; yalnız bulgusu veya aksiyonu olan kontrol silinmez (onu pasifleştirin). Talep yönetici onayına gider; onaylanınca kontrolün tüm testleri (durumu ne olursa olsun) ve dönem kontrolleri iptal edilir, kayıtlar denetim için korunur.'
                     : 'Kayıt hemen silinmez: talep yönetici onayına gider ve onaylanana kadar mevcut haliyle kalır. Talebi siz onaylayamazsınız.'}
                 footer={<div className="flex justify-end gap-2">
                     <Button variant="outline" size="sm" onClick={() => setOpen(false)} disabled={busy}>Vazgeç</Button>

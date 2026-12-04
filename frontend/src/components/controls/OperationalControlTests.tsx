@@ -12,6 +12,7 @@ import {
 import type { ColumnDef, ActiveFilterChip, AdvancedFilterField } from '@/components/ui';
 import { useToast } from '@/components/ui/Toast';
 import { DeletionRequestButton } from '@/components/workflow/DeletionRequestButton';
+import { BulkTestDeletionModal } from '@/components/workflow/BulkTestDeletionModal';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -123,7 +124,11 @@ const loadListState = (): Partial<ListState> => {
 
 function ControlTestingPageContent() {
     const { error: showError } = useToast();
-    const { user } = useAuth();
+    const { user, hasAnyPermission } = useAuth();
+    // Toplu silme talebi: tekil talepteki yetkiyle aynı (yönetici ya da test yetkisi); son karar sunucuda.
+    const canRequestDeletion = hasAnyPermission(['control:test', 'test:execute', 'control:*']);
+    const [selected, setSelected] = useState<Set<string>>(new Set());
+    const [bulkDelete, setBulkDelete] = useState<null | 'selected' | 'all'>(null);
     const storageKey = `control-tests-${user?.id ?? 'default'}`;
     const [layout, setLayout] = useState<{ order: string[]; pinned: string; group: string }>({ order: [], pinned: 'testNo', group: '' });
     const [arrange, setArrange] = useState(false);
@@ -188,6 +193,9 @@ function ControlTestingPageContent() {
         if (colFilters.status) query.status = colFilters.status;
         return query;
     }, [searchQuery, selectedYear, selectedMonth, monthYear, activeFilters, colFilters]);
+
+    // Süzgeç değişince seçim temizlenir: görünmeyen testler yanlışlıkla talebe girmesin.
+    useEffect(() => { setSelected(new Set()); }, [buildQuery]);
 
     const load = useCallback(async () => {
         setLoading(true);
@@ -388,6 +396,25 @@ function ControlTestingPageContent() {
     };
     const paginated = layout.group ? filtered.slice().sort((left, right) => groupValue(left).localeCompare(groupValue(right), 'tr')) : filtered;
 
+    /** Filtredeki tüm testlerin kimlikleri (Excel dışa aktarımıyla aynı sayfalama); talebi olanlar hariç. */
+    const allFilteredIds = async () => {
+        const ids: string[] = [];
+        for (let next = 1; ; next++) {
+            const response = await api.getAllControlTests(buildQuery(next, 100)) as { data: ControlTest[]; pagination?: { totalPages?: number } };
+            ids.push(...response.data.filter(t => !t.deletionRequestedAt).map(t => t.id));
+            if (next >= (response.pagination?.totalPages ?? 1) || response.data.length === 0) break;
+        }
+        return ids;
+    };
+    const selectableOnPage = paginated.filter(t => !t.deletionRequestedAt);
+    const toggleRow = (id: string) => setSelected(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+    const togglePage = () => setSelected(prev => {
+        const all = selectableOnPage.length > 0 && selectableOnPage.every(t => prev.has(t.id));
+        const n = new Set(prev);
+        selectableOnPage.forEach(t => { if (all) n.delete(t.id); else n.add(t.id); });
+        return n;
+    });
+
     const exportTests = async () => {
         try {
             const rows: ControlTest[] = [];
@@ -511,8 +538,36 @@ function ControlTestingPageContent() {
                     </li>)}
                 </ol>
             </div>}
+            {canRequestDeletion && (
+                <div className="mb-3 flex flex-wrap items-center gap-2 text-sm" data-testid="bulk-test-delete-bar">
+                    <span className="text-xs text-slate-500">{selected.size ? `${selected.size} test seçildi` : 'Silmek için satır seçin ya da filtredeki tüm testleri seçin'}</span>
+                    <button type="button" disabled={selected.size === 0} onClick={() => setBulkDelete('selected')}
+                        className="h-8 rounded-lg border border-rose-300 bg-white px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-40">
+                        Seçilileri sil ({selected.size})
+                    </button>
+                    <button type="button" disabled={totalCount === 0 || loading} onClick={() => setBulkDelete('all')}
+                        className="h-8 rounded-lg bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-40">
+                        Tümünü sil (filtredeki {totalCount})
+                    </button>
+                    {selected.size > 0 && <button type="button" onClick={() => setSelected(new Set())} className="text-xs text-slate-500 underline">Seçimi temizle</button>}
+                </div>
+            )}
+            {bulkDelete && (
+                <BulkTestDeletionModal
+                    title={bulkDelete === 'all' ? 'Filtredeki tüm testler için silme talebi' : 'Seçili testler için silme talebi'}
+                    count={bulkDelete === 'all' ? totalCount : selected.size}
+                    loadIds={bulkDelete === 'all' ? allFilteredIds : async () => [...selected]}
+                    onClose={() => setBulkDelete(null)}
+                    onDone={() => { setBulkDelete(null); setSelected(new Set()); load(); }}
+                />
+            )}
             <DataTable
                 key={storageKey}
+                showCheckbox={canRequestDeletion}
+                selectedRows={selected}
+                onRowSelect={toggleRow}
+                onSelectAll={togglePage}
+                isRowSelectable={t => !t.deletionRequestedAt}
                 columns={displayColumns}
                 data={paginated}
                 groupLabel={layout.group ? groupValue : undefined}

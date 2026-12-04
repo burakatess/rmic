@@ -851,6 +851,14 @@ class ApiClient {
     async requestDeletion(entityType: DeletionRequestRow['type'], entityId: string, reason: string) {
         return this.request<{ requested: boolean; message: string }>(`/deletion-requests`, { method: 'POST', body: { entityType, entityId, reason } });
     }
+    /** Toplu kontrol testi silme talebi (seçili ya da filtredeki tüm testler; tek gerekçe, yönetici onayına gider). */
+    async requestBulkTestDeletion(ids: string[], reason: string) {
+        return this.request<{ requested: number; skipped: number; message: string }>(`/deletion-requests/bulk/control-tests`, { method: 'POST', body: { ids, reason } });
+    }
+    /** Bekleyen kontrol testi silme taleplerine toplu karar (yönetici; kendi talepleri atlanır). */
+    async decideBulkTestDeletion(ids: string[], approve: boolean, reason?: string) {
+        return this.request<{ deleted?: number; rejected?: number; skippedOwn: number; skipped: number }>(`/deletion-requests/bulk/control-tests/decide`, { method: 'POST', body: { ids, approve, ...(reason?.trim() ? { reason: reason.trim() } : {}) } });
+    }
     /** Talep eden, silme talebini karar verilmeden önce geri çeker (not isteğe bağlı). */
     async withdrawDeletion(entityType: DeletionRequestRow['type'], entityId: string, note?: string) {
         return this.request<{ withdrawn: boolean }>(`/deletion-requests/${entityType}/${entityId}/withdraw`, { method: 'POST', body: note?.trim() ? { reason: note.trim() } : {} });

@@ -5,7 +5,7 @@ import { JwtAuthGuard } from '../../common/guards';
 import type { AccessActor } from '../../common/services/access-scope.service';
 import { WorkflowService } from './workflow.service';
 import { DeletionRequestsService, type DeletionEntity } from './deletion-requests.service';
-import { DeletionDecisionDto, DeletionRequestDto, ENTITY_TYPE_VALUES, WorkflowBoardQueryDto, WorkflowMoveDto, WorkflowTransitionDto, DELETION_TYPES } from './dto/workflow.dto';
+import { BulkTestDeletionDecisionDto, BulkTestDeletionRequestDto, DeletionDecisionDto, DeletionRequestDto, ENTITY_TYPE_VALUES, WorkflowBoardQueryDto, WorkflowMoveDto, WorkflowTransitionDto, DELETION_TYPES } from './dto/workflow.dto';
 import type { WorkflowEntityType } from '../../common/workflow/workflow-stages';
 
 /** Ortak iş akışı: durum, geçiş, Kanban ("İşlem Durumları") ve yönetici onaylı silme talepleri. */
@@ -55,6 +55,19 @@ export class WorkflowController {
     @RequireAnyPermission('control:view', 'risk:view')
     requestDeletion(@Body() dto: DeletionRequestDto, @CurrentUser() user: AccessActor) {
         return this.deletions.request(dto.entityType, dto.entityId, dto.reason, user);
+    }
+
+    /** Toplu kontrol testi silme talebi (seçili ya da filtredeki tüm testler). Statik yol, :type/:id'den önce. */
+    @Post('deletion-requests/bulk/control-tests')
+    @RequireAnyPermission('control:view')
+    requestBulkTestDeletion(@Body() dto: BulkTestDeletionRequestDto, @CurrentUser() user: AccessActor) {
+        return this.deletions.requestBulkTests(dto.ids, dto.reason, user);
+    }
+
+    @Post('deletion-requests/bulk/control-tests/decide')
+    @RequireAnyPermission('control:view')
+    decideBulkTestDeletion(@Body() dto: BulkTestDeletionDecisionDto, @CurrentUser() user: AccessActor) {
+        return this.deletions.decideBulkTests(dto.ids, dto.approve, dto.reason, user);
     }
 
     @Post('deletion-requests/:type/:id/approve')
