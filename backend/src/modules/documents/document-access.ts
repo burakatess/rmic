@@ -68,3 +68,18 @@ export function documentEditWhere(a: DocActor): Prisma.DocumentWhereInput {
     if (a.directorateIds.length) or.push({ access: { some: { directorateId: { in: a.directorateIds }, canEdit: true } } });
     return { AND: [view, { OR: or }] };
 }
+
+/**
+ * Onay kuyruğu: incelemedeki, görebildiğim ve görev ayrılığı gereği karar verebileceğim dokümanlar
+ * (gönderen ve güncel sürümü yükleyen onaylayamaz).
+ */
+export function documentReviewQueueWhere(a: DocActor): Prisma.DocumentWhereInput {
+    return {
+        AND: [
+            documentViewWhere(a),
+            { status: 'IN_REVIEW' },
+            { NOT: { submittedById: a.userId } },
+            { NOT: { currentVersion: { uploadedById: a.userId } } },
+        ],
+    };
+}

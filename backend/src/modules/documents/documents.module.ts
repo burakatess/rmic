@@ -3,6 +3,8 @@ import { ConfigService } from '@nestjs/config';
 import { isAbsolute, join } from 'path';
 import { DocumentsController } from './documents.controller';
 import { DocumentsService } from './documents.service';
+import { DocumentLifecycleService } from './document-lifecycle.service';
+import { DocumentLifecycleController } from './document-lifecycle.controller';
 import { DocumentPipelineService } from './document-pipeline.service';
 import { DocSettingsService } from './doc-settings.service';
 import { DocJobsService } from './jobs/doc-jobs.service';
@@ -21,11 +23,11 @@ export function storageFactory(config: ConfigService): StorageProvider {
 }
 
 @Module({
-    controllers: [DocumentsController],
+    controllers: [DocumentsController, DocumentLifecycleController],
     providers: [
-        DocumentsService, DocumentPipelineService, DocSettingsService, DocJobsService,
+        DocumentsService, DocumentLifecycleService, DocumentPipelineService, DocSettingsService, DocJobsService,
         { provide: STORAGE_PROVIDER, useFactory: storageFactory, inject: [ConfigService] },
     ],
-    exports: [DocumentsService, DocJobsService, STORAGE_PROVIDER],
+    exports: [DocumentsService, DocumentLifecycleService, DocJobsService, STORAGE_PROVIDER],
 })
 export class DocumentsModule { }

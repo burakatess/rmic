@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma';
 import { roleNameIn } from '../../common/roles/effective-role';
+import { DocumentLifecycleService } from '../documents/document-lifecycle.service';
 
 /**
  * Maker-checker iş kutusu. Kalıcı tablo yok: bekleyen işler ve son kararlar her istekte
@@ -10,13 +11,14 @@ import { roleNameIn } from '../../common/roles/effective-role';
  * Kapsam: kayıt yalnız kullanıcının ikinci (bekleyenler) veya birinci (kararlar)
  * kontrolcü olduğu satırlardan oluşur; başka kayıt kapsamı gerekmez.
  */
-export type PendingKind = 'ACTION_APPROVAL' | 'ACTION_DELETION' | 'FOLLOWUP_APPROVAL' | 'FOLLOWUP_DELETION' | 'FINDING_CLOSURE' | 'FINDING_DELETION';
+export type PendingKind = 'ACTION_APPROVAL' | 'ACTION_DELETION' | 'FOLLOWUP_APPROVAL' | 'FOLLOWUP_DELETION' | 'FINDING_CLOSURE' | 'FINDING_DELETION' | 'DOCUMENT_REVIEW';
 export type DecisionKind =
     | 'ACTION_REJECTED' | 'ACTION_APPROVED' | 'ACTION_REVERTED' | 'ACTION_DELETED' | 'ACTION_DELETE_REJECTED'
     | 'FOLLOWUP_REJECTED' | 'FOLLOWUP_APPROVED' | 'FOLLOWUP_REVERTED' | 'FOLLOWUP_DELETED' | 'FOLLOWUP_DELETE_REJECTED'
     | 'FINDING_CLOSED' | 'FINDING_CLOSURE_RETURNED' | 'FINDING_DELETED' | 'FINDING_DELETE_REJECTED'
     | 'TEST_RETURNED' | 'TEST_APPROVED' | 'TEST_DELETED' | 'TEST_DELETE_REJECTED'
-    | 'RISK_DELETED' | 'RISK_DELETE_REJECTED';
+    | 'RISK_DELETED' | 'RISK_DELETE_REJECTED'
+    | 'DOCUMENT_PUBLISHED' | 'DOCUMENT_REJECTED';
 
 /**
  * Bulgu kapanış değerlendirmesi: 2. kontrolcüsü olduğum, kapanışa gönderilmiş (PENDING_REVIEW) bulgular.
@@ -50,7 +52,7 @@ export interface ApprovalDecisionItem {
 }
 
 /** Benim açtığım, karar bekleyen talep (onay veya silme). */
-export type MyRequestKind = 'TEST_APPROVAL' | 'ACTION_APPROVAL' | 'FOLLOWUP_APPROVAL' | 'FINDING_CLOSURE' | 'PERIOD_APPROVAL' | 'DELETION';
+export type MyRequestKind = 'TEST_APPROVAL' | 'ACTION_APPROVAL' | 'FOLLOWUP_APPROVAL' | 'FINDING_CLOSURE' | 'PERIOD_APPROVAL' | 'DELETION' | 'DOCUMENT_REVIEW';
 export interface MyRequestItem {
     kind: MyRequestKind;
     /** Silme talebinde kayıt türü (CONTROL, CONTROL_TEST, PERIOD_CONTROL, FINDING, ACTION, FOLLOW_UP). */
@@ -65,7 +67,7 @@ export interface MyRequestItem {
     approvers: Array<{ id: string; name: string }>;
     approverNote: string | null;
     /** Geri çekme: iş akışı geçişi (WITHDRAW) veya silme talebi geri çekme ucu. */
-    withdraw: { via: 'WORKFLOW'; entityType: string } | { via: 'DELETION'; type: string };
+    withdraw: { via: 'WORKFLOW'; entityType: string } | { via: 'DELETION'; type: string } | { via: 'DOCUMENT' };
 }
 
 const MANAGER_ROLE_NAMES = ['SYSTEM_ADMIN', 'RISK_CONTROL_MANAGER'];
@@ -80,7 +82,7 @@ const userName = (u?: { id: string; firstName: string | null; lastName: string |
 
 @Injectable()
 export class ApprovalsService {
-    constructor(private prisma: PrismaService) { }
+    constructor(private prisma: PrismaService, @Optional() private docLife?: DocumentLifecycleService) { }
 
     /** İkinci kontrolcü olarak kararımı bekleyen işler (en eski talep önce). */
     async pendingFor(userId: string): Promise<PendingApprovalItem[]> {
@@ -166,8 +168,21 @@ export class ApprovalsService {
                 requestedBy: (f.deletionRequestedById && byId.get(f.deletionRequestedById)) || null,
                 requestedAt: f.deletionRequestedAt!, reason: f.deletionReason, link: link(f.id),
             })),
+            ...(await this.documentReviews(userId)),
         ];
         return items.sort((a, b) => +new Date(a.requestedAt) - +new Date(b.requestedAt));
+    }
+
+    /** Doküman yayın onayı: document:approve izni olan, dokümanı görebilen ve görev ayrılığına uyan kişiler. */
+    private async documentReviews(userId: string): Promise<PendingApprovalItem[]> {
+        if (!this.docLife) return [];
+        const u = await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true, role: { select: { permissions: true } } } });
+        if (!u) return [];
+        const rows = await this.docLife.reviewQueue({ id: u.id, permissions: u.role.permissions });
+        return rows.map(d => ({
+            kind: 'DOCUMENT_REVIEW' as const, recordId: d.id, code: d.code, description: d.title, finding: null,
+            requestedBy: userName(d.submittedBy), requestedAt: d.submittedAt ?? new Date(), reason: d.submitNote, link: `/documents/${d.id}`,
+        }));
     }
 
     async pendingCount(userId: string): Promise<number> {
@@ -179,7 +194,7 @@ export class ApprovalsService {
             this.prisma.finding.count({ where: closurePendingWhere(userId) }),
             this.prisma.finding.count({ where: { secondControllerId: userId, deletionRequestedAt: { not: null }, deletedAt: null, OR: [{ deletionRequestedById: null }, { deletionRequestedById: { not: userId } }] } }),
         ]);
-        return a + b + c + d + e + f;
+        return a + b + c + d + e + f + (await this.documentReviews(userId)).length;
     }
 
     /**
@@ -248,8 +263,28 @@ export class ApprovalsService {
             ...dRiskControls.map(c => ({ kind: 'DELETION' as const, recordType: 'RISK_CONTROL', recordId: c.id, code: c.kontrolId, title: c.kontrolTanimi.slice(0, 120), link: `/risks/controls?highlight=${c.id}`, submittedAt: c.deletionRequestedAt!, reason: c.deletionReason, approvers: mgrs, approverNote: delNote, withdraw: del('RISK_CONTROL') })),
             ...dRiskActions.map(a => ({ kind: 'DELETION' as const, recordType: 'RISK_ACTION', recordId: a.id, code: a.aksiyonId, title: a.aksiyonTanimi.slice(0, 120), link: `/risks/actions?highlight=${a.id}`, submittedAt: a.deletionRequestedAt!, reason: a.deletionReason, approvers: mgrs, approverNote: delNote, withdraw: del('RISK_ACTION') })),
             ...dFus.map(f => ({ kind: 'DELETION' as const, recordType: 'FOLLOW_UP', recordId: f.id, code: f.followUpId, title: f.finding?.summary ?? null, link: `/follow-ups/${f.id}`, submittedAt: f.deletionRequestedAt!, reason: f.deletionReason, approvers: mgrs, approverNote: delNote, withdraw: del('FOLLOW_UP') })),
+            ...(await this.myDocumentRequests(userId)),
         ];
         return items.sort((a, b) => +new Date(b.submittedAt) - +new Date(a.submittedAt));
+    }
+
+    private async myDocumentRequests(userId: string): Promise<MyRequestItem[]> {
+        if (!this.docLife) return [];
+        const docs = await this.prisma.document.findMany({
+            where: { submittedById: userId, status: 'IN_REVIEW', deletedAt: null },
+            select: { id: true, code: true, title: true, classification: true, submittedById: true, submittedAt: true, submitNote: true, currentVersion: { select: { uploadedById: true } } },
+        });
+        const out: MyRequestItem[] = [];
+        for (const d of docs) {
+            out.push({
+                kind: 'DOCUMENT_REVIEW', recordType: 'DOCUMENT', recordId: d.id, code: d.code, title: d.title, link: `/documents/${d.id}`,
+                submittedAt: d.submittedAt ?? new Date(), reason: d.submitNote,
+                approvers: await this.docLife.eligibleApprovers(d),
+                approverNote: 'Yayın onayı yetkisi olan ve dokümanı görebilen kişilerden biri karar verir (gönderen ve sürümü yükleyen hariç).',
+                withdraw: { via: 'DOCUMENT' },
+            });
+        }
+        return out;
     }
 
     /**
@@ -373,6 +408,7 @@ export class ApprovalsService {
             else if (f.deletionRejectionReason && !f.deletionRequestedAt && f.updatedAt >= since) push('FINDING_DELETE_REJECTED', self, f.findingId, f.deletionRejectionReason, f.updatedAt);
         }
         await this.pushRiskDeletionDecisions(userId, since, items);
+        await this.pushDocumentDecisions(userId, since, items);
         return items.sort((a, b) => +new Date(b.date) - +new Date(a.date));
     }
 
@@ -401,5 +437,18 @@ export class ApprovalsService {
         risks.forEach(r => push(r, r.riskId, '/risks'));
         controls.forEach(c => push(c, c.kontrolId, '/risks/controls'));
         actions.forEach(a => push(a, a.aksiyonId, '/risks/actions'));
+    }
+
+    /** Onaya gönderdiğim dokümanlar hakkındaki kararlar: ret düzeltilene (yeniden gönderilene) kadar, yayın 7 gün. */
+    private async pushDocumentDecisions(userId: string, since: Date, items: ApprovalDecisionItem[]) {
+        const docs = await this.prisma.document.findMany({
+            where: { submittedById: userId, deletedAt: null, OR: [{ status: 'PUBLISHED', publishedAt: { gte: since } }, { status: 'DRAFT', rejectedAt: { not: null } }] },
+            select: { id: true, code: true, status: true, publishedAt: true, rejectedAt: true, rejectionReason: true },
+        });
+        for (const d of docs) {
+            const link = `/documents/${d.id}`;
+            if (d.status === 'PUBLISHED') items.push({ kind: 'DOCUMENT_PUBLISHED', recordId: d.id, code: d.code, finding: null, reason: null, date: d.publishedAt!, link });
+            else items.push({ kind: 'DOCUMENT_REJECTED', recordId: d.id, code: d.code, finding: null, reason: d.rejectionReason, date: d.rejectedAt!, link });
+        }
     }
 }

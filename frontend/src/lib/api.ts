@@ -44,7 +44,7 @@ function buildQuery(params?: object): string {
 
 
 export interface WorkflowPendingItem {
-    kind: 'ACTION_APPROVAL' | 'ACTION_DELETION' | 'FOLLOWUP_APPROVAL' | 'FOLLOWUP_DELETION' | 'FINDING_CLOSURE' | 'FINDING_DELETION';
+    kind: 'ACTION_APPROVAL' | 'ACTION_DELETION' | 'FOLLOWUP_APPROVAL' | 'FOLLOWUP_DELETION' | 'FINDING_CLOSURE' | 'FINDING_DELETION' | 'DOCUMENT_REVIEW';
     recordId: string;
     code: string;
     description: string | null;
@@ -430,6 +430,52 @@ class ApiClient {
             xhr.send(form);
         });
         return { promise, abort: () => xhr.abort() };
+    }
+
+    /** Genel multipart yükleme (XHR, gerçek ilerleme yüzdesiyle) — ör. doküman deposu. */
+    uploadMultipart<T>(endpoint: string, form: FormData, onProgress?: (pct: number) => void): { promise: Promise<T>; abort: () => void } {
+        const token = this.getToken();
+        const xhr = new XMLHttpRequest();
+        const promise = new Promise<T>((resolve, reject) => {
+            xhr.open('POST', `${this.baseUrl}${endpoint}`);
+            if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+            if (onProgress) xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100)); };
+            xhr.onload = () => {
+                if (xhr.status >= 200 && xhr.status < 300) {
+                    try { resolve(JSON.parse(xhr.responseText)); } catch { reject(new ApiError('Sunucu yanıtı okunamadı', xhr.status)); }
+                    return;
+                }
+                let msg = xhr.status === 401 ? 'Oturum süresi doldu; sayfayı yenileyip tekrar deneyin.' : 'Dosya yüklenemedi';
+                let body: unknown;
+                try {
+                    body = JSON.parse(xhr.responseText);
+                    const m = (body as { message?: unknown })?.message;
+                    if (m) msg = Array.isArray(m) ? m.join(', ') : String(m);
+                } catch { /* gövde JSON değil */ }
+                reject(new ApiError(msg, xhr.status, body));
+            };
+            xhr.onerror = () => reject(new ApiError('Ağ hatası — dosya yüklenemedi', 0));
+            xhr.onabort = () => reject(new ApiError('Yükleme iptal edildi', 0));
+            xhr.send(form);
+        });
+        return { promise, abort: () => xhr.abort() };
+    }
+
+    /** Kimlikli dosya indirme: içerik + sunucunun bildirdiği dosya adı (Content-Disposition). */
+    async downloadBlob(endpoint: string): Promise<{ blob: Blob; fileName: string | null }> {
+        const token = this.getToken();
+        const res = await fetch(`${this.baseUrl}${endpoint}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+        if (!res.ok) {
+            const err = await res.json().catch(() => null);
+            const m = err?.message;
+            throw new ApiError(Array.isArray(m) ? m.join(', ') : (m || 'Dosya indirilemedi'), res.status, err);
+        }
+        const cd = res.headers.get('content-disposition') || '';
+        const star = cd.match(/filename\*=UTF-8''([^;]+)/i);
+        const plain = cd.match(/filename="?([^";]+)"?/i);
+        let fileName: string | null = null;
+        try { fileName = star ? decodeURIComponent(star[1]) : plain ? plain[1] : null; } catch { fileName = plain ? plain[1] : null; }
+        return { blob: await res.blob(), fileName };
     }
 
     /** Kanıt önizleme için blob URL — çağıran taraf işi bitince URL.revokeObjectURL etmeli. */

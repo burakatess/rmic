@@ -1,5 +1,5 @@
 import { Transform, Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsDateString, IsEnum, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { DocumentClassification, DocumentStatus, DocumentType } from '@prisma/client';
 
 /** multipart alanları metin gelir: "a, b" veya JSON dizi → string[] */
@@ -112,4 +112,25 @@ export class ListDocumentsQueryDto {
 
     @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100)
     pageSize?: number;
+}
+
+export class LifecycleNoteDto {
+    @IsOptional() @IsString() @MaxLength(1000)
+    note?: string;
+}
+
+export class LifecycleReasonDto {
+    @IsString() @MinLength(5, { message: 'Gerekçe en az 5 karakter olmalı' }) @MaxLength(1000)
+    reason!: string;
+}
+
+export class GrantAccessDto {
+    @IsOptional() @IsString() @MaxLength(40)
+    userId?: string;
+
+    @IsOptional() @IsString() @MaxLength(40)
+    directorateId?: string;
+
+    @IsOptional() @IsBoolean()
+    canEdit?: boolean;
 }

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import api from '@/lib/api';
 import type { WorkflowDecisionItem } from '@/lib/api';
 import type { MyRequestItem } from '@/types/workflow';
+import { documentsApi } from '@/lib/documents-api';
 import { Button, Modal, StatusBadge } from '@/components/ui';
 import { useToast } from '@/components/ui/Toast';
 
@@ -22,10 +23,11 @@ const KIND_LABEL: Record<MyRequestItem['kind'], { label: string; variant: BV }> 
     FINDING_CLOSURE: { label: 'Bulgu Kapanışı', variant: 'success' },
     PERIOD_APPROVAL: { label: 'Dönem Kontrolü Onayı', variant: 'info' },
     DELETION: { label: 'Silme Talebi', variant: 'critical' },
+    DOCUMENT_REVIEW: { label: 'Doküman Yayın Onayı', variant: 'info' },
 };
 const RECORD_LABEL: Record<string, string> = {
     CONTROL: 'Kontrol', CONTROL_TEST: 'Kontrol Testi', PERIOD_CONTROL: 'Dönem Kontrolü', FINDING: 'Bulgu', ACTION: 'Aksiyon', FOLLOW_UP: 'Takip',
-    RISK: 'Risk', RISK_CONTROL: 'Risk Kontrolü (Kontrol Alanı)', RISK_ACTION: 'Risk Aksiyonu (Aksiyon Tablosu)',
+    RISK: 'Risk', RISK_CONTROL: 'Risk Kontrolü (Kontrol Alanı)', RISK_ACTION: 'Risk Aksiyonu (Aksiyon Tablosu)', DOCUMENT: 'Doküman',
 };
 const DECISION: Record<string, { label: string; variant: BV }> = {
     ACTION_REJECTED: { label: 'Aksiyon Reddedildi — Düzeltin', variant: 'critical' },
@@ -48,6 +50,8 @@ const DECISION: Record<string, { label: string; variant: BV }> = {
     TEST_DELETE_REJECTED: { label: 'Test Silme Talebi Reddedildi', variant: 'warning' },
     RISK_DELETED: { label: 'Risk Kaydı Silindi', variant: 'neutral' },
     RISK_DELETE_REJECTED: { label: 'Risk Kaydı Silme Talebi Reddedildi', variant: 'warning' },
+    DOCUMENT_PUBLISHED: { label: 'Doküman Yayımlandı', variant: 'success' },
+    DOCUMENT_REJECTED: { label: 'Doküman Yayın Talebi Reddedildi — Düzeltin', variant: 'critical' },
 };
 
 const fmt = (d?: string | null) => {
@@ -78,6 +82,7 @@ export function MyRequestsPanel({ onCountChange }: { onCountChange?: (n: number)
         try {
             const w = withdrawing.withdraw;
             if (w.via === 'DELETION') await api.withdrawDeletion(w.type, withdrawing.recordId, note);
+            else if (w.via === 'DOCUMENT') await documentsApi.withdraw(withdrawing.recordId);
             else await api.workflowTransition(w.entityType, withdrawing.recordId, 'WITHDRAW', note.trim() || undefined);
             success('Geri çekildi', `${withdrawing.code}: talep geri çekildi${w.via === 'DELETION' ? '; kayıt mevcut haliyle kaldı' : '; kayıt yeniden düzenlenebilir'}.`);
             setWithdrawing(null); setNote('');

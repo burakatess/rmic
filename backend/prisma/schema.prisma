@@ -66,6 +66,10 @@ model User {
   uploadedDocVersions   DocumentVersion[]        @relation("DocVersionUploadedBy")
   docAccessGrants       DocumentAccess[]         @relation("DocAccessUser")
   docJobs               DocJob[]                 @relation("DocJobCreatedBy")
+  submittedDocuments    Document[]               @relation("DocumentSubmittedBy")
+  approvedDocuments     Document[]               @relation("DocumentApprovedBy")
+  rejectedDocuments     Document[]               @relation("DocumentRejectedBy")
+  archivedDocuments     Document[]               @relation("DocumentArchivedBy")
   performedSimTransfers RiskSimulationTransfer[] @relation("RiskSimTransferPerformedBy")
 
   directorateMemberships        DirectorateMembership[] @relation("DirectorateMembershipUser")
@@ -3716,28 +3720,47 @@ enum DocJobStatus {
 }
 
 model Document {
-  id               String                 @id @default(cuid())
-  code             String                 @unique // backend üretir: DOC-2026-0001
-  title            String
-  description      String?                @db.Text
-  docType          DocumentType           @default(OTHER)
-  category         String?
-  tags             String[]               @default([])
-  classification   DocumentClassification @default(INTERNAL)
-  status           DocumentStatus         @default(DRAFT)
-  owner            User                   @relation("DocumentOwner", fields: [ownerId], references: [id])
-  ownerId          String
-  directorate      Directorate?           @relation("DocumentDirectorate", fields: [directorateId], references: [id], onDelete: SetNull)
-  directorateId    String?
-  effectiveDate    DateTime?
-  reviewDate       DateTime?
-  currentVersion   DocumentVersion?       @relation("DocumentCurrentVersion", fields: [currentVersionId], references: [id], onDelete: SetNull)
-  currentVersionId String?                @unique
-  createdBy        User                   @relation("DocumentCreatedBy", fields: [createdById], references: [id])
-  createdById      String
-  deletedAt        DateTime?
-  createdAt        DateTime               @default(now())
-  updatedAt        DateTime               @updatedAt
+  id                 String                 @id @default(cuid())
+  code               String                 @unique // backend üretir: DOC-2026-0001
+  title              String
+  description        String?                @db.Text
+  docType            DocumentType           @default(OTHER)
+  category           String?
+  tags               String[]               @default([])
+  classification     DocumentClassification @default(INTERNAL)
+  status             DocumentStatus         @default(DRAFT)
+  owner              User                   @relation("DocumentOwner", fields: [ownerId], references: [id])
+  ownerId            String
+  directorate        Directorate?           @relation("DocumentDirectorate", fields: [directorateId], references: [id], onDelete: SetNull)
+  directorateId      String?
+  effectiveDate      DateTime?
+  reviewDate         DateTime?
+  currentVersion     DocumentVersion?       @relation("DocumentCurrentVersion", fields: [currentVersionId], references: [id], onDelete: SetNull)
+  currentVersionId   String?                @unique
+  createdBy          User                   @relation("DocumentCreatedBy", fields: [createdById], references: [id])
+  createdById        String
+  // Yaşam döngüsü (Aşama 2): DRAFT → IN_REVIEW → PUBLISHED (onay = yayın) ; ARCHIVED.
+  // APPROVED değeri ayrılmıştır (ileri tarihli yürürlük için); bu sürümde kullanılmaz.
+  submittedBy        User?                  @relation("DocumentSubmittedBy", fields: [submittedById], references: [id])
+  submittedById      String?
+  submittedAt        DateTime?
+  submitNote         String?
+  approvedBy         User?                  @relation("DocumentApprovedBy", fields: [approvedById], references: [id])
+  approvedById       String?
+  approvedAt         DateTime?
+  publishedAt        DateTime?
+  publishedVersionNo Int?
+  rejectedBy         User?                  @relation("DocumentRejectedBy", fields: [rejectedById], references: [id])
+  rejectedById       String?
+  rejectedAt         DateTime?
+  rejectionReason    String?
+  archivedBy         User?                  @relation("DocumentArchivedBy", fields: [archivedById], references: [id])
+  archivedById       String?
+  archivedAt         DateTime?
+  archiveReason      String?
+  deletedAt          DateTime?
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
 
   versions DocumentVersion[] @relation("DocumentVersions")
   access   DocumentAccess[]
