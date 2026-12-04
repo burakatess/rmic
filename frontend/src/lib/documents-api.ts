@@ -234,4 +234,25 @@ export const comparisonsApi = {
     remove: (id: string) => api.request<{ deleted: boolean }>(`/document-comparisons/${id}`, { method: 'DELETE' }),
     aiStatus: (id: string) => api.request<AiStatus>(`/document-comparisons/${id}/ai`),
     aiRequest: (id: string) => api.request<AiRun>(`/document-comparisons/${id}/ai`, { method: 'POST', body: {} }),
+    report: (id: string, format: ReportFormat) => api.downloadBlob(`/document-comparisons/${id}/report${qs({ format })}`),
+    reportHistory: (id: string) => api.request<ReportHistoryEntry[]>(`/document-comparisons/${id}/reports`),
 };
+
+export type ReportFormat = 'pdf' | 'docx' | 'xlsx' | 'html';
+export const REPORT_FORMAT_LABEL: Record<ReportFormat, string> = { pdf: 'PDF', docx: 'Word (DOCX)', xlsx: 'Excel (XLSX)', html: 'HTML' };
+export interface ReportHistoryEntry {
+    id: string; createdAt: string; format: ReportFormat; formatLabel: string; fileName: string | null;
+    bytes: number | null; sha256: string | null; changes: number | null; includesAi: boolean; user: string | null;
+}
+
+/** Blob'u tarayıcıda indirir (blob URL hemen serbest bırakılır). */
+export function saveBlob(blob: Blob, fileName: string) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

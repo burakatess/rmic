@@ -75,7 +75,7 @@ KVKK: kişisel veri alanı eklenmez (sahip/yükleyen = mevcut `User` FK). Yeni k
 | 2 | Doküman Deposu + sürümleme + yaşam döngüsü + onay + tam metin arama | Depo ekranı, detay, sürüm geçmişi, yayın onayı | e2e: maker-checker, sınıflandırma görünürlüğü, arama kapsamı |
 | 3 | Deterministik karşılaştırma + iş kuyruğu + geçici yükleme | Karşılaştırma ekranı (yan yana/birleşik), bölüm ağacı diff | Birim: diff motoru (taşınan/değişen madde), e2e: geçici dosya süresi dolunca silinir |
 | 4 | AI analizi (politika, maskeleme, parçalama, şema doğrulama) | Hibrit sonuç, kaynak atıflı bulgular | Sahte sağlayıcı ile birim/e2e; gerçek modelle **yalnız onayınızla** test dokümanı üzerinde |
-| 5 | Raporlar (HTML/DOCX/XLSX/PDF) + geçmiş | Rapor ekranı, dışa aktarma | Dosya üretim testleri |
+| 5 | Raporlar (HTML/DOCX/XLSX/PDF) + geçmiş | Rapor ekranı, dışa aktarma | Dosya üretim testleri — tamam, bkz. `06-asama-5-raporlar.md` |
 | 6 | Kontrol/Risk/Bulgu/Aksiyon entegrasyonu (AI önerisi → onay) + Genel Bakış + Ayarlar | Bağlantı paneli, gösterge kartları | e2e |
 | 7 | Son rapor, kılavuz, canlıya alma | `docs/dokuman-yonetimi/99-gelistirme-raporu.md` | Tam regresyon |
 

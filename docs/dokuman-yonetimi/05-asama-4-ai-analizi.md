@@ -58,7 +58,7 @@ Politika istek anında ve iş çalışırken **yeniden** denetlenir.
 - Gerçek modelin Türkçe yorum kalitesi ve gecikmesi **ölçülmedi** (onay bekliyor).
 - Ad-soyad, adres gibi serbest metin kişisel veriler maskelenmez.
 - Tek model katmanı (`heavy`); maliyet/token sınırı yalnız parça sınırlarıyla.
-- Raporda AI çıktısının dışa aktarımı: Aşama 5.
+- Raporda AI çıktısının dışa aktarımı: Aşama 5 ile eklendi (`06-asama-5-raporlar.md`).
 
 ## Canlıya alma
 
