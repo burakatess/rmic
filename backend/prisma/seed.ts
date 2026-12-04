@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import pg from 'pg';
 import * as bcrypt from 'bcrypt';
@@ -7,6 +7,7 @@ import { METHODOLOGY_V1 } from '../src/modules/risk-simulation/calculation-engin
 import { computeScopePeriods } from '../src/modules/controls/control-period.util';
 import { computePeriodCode } from '../src/modules/controls/period-code.util';
 import { inventoryDefinition } from '../src/modules/controls/planning/planning-snapshot';
+import { DEFAULT_PLANNING_PARAMS } from '../src/modules/controls/planning/planning-defaults';
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const adapter = new PrismaPg(pool);
@@ -61,6 +62,9 @@ async function main() {
     await prisma.simulationMethodology.deleteMany({});
     await prisma.auditLog.deleteMany({});
     await prisma.refreshToken.deleteMany({});
+    await prisma.planningTeamMember.deleteMany({});
+    await prisma.planningParameter.deleteMany({});
+    await prisma.planningYear.deleteMany({});
     await prisma.user.deleteMany({});
     await prisma.role.deleteMany({});
     await prisma.directorate.deleteMany({});
@@ -205,6 +209,7 @@ async function main() {
             gmy: def.dir.gmy,
             mehaz: def.mehaz,
             selectedMonths: (def as any).months || [],
+            technicalDepth: ((ctrlNum - 2) % 3) + 1, // DERINLIK 1-3 → takvimde varsayılan tahmini süre/iş yükü
             ownerId: owner.id,
             testPerformerId: randOf(auditors).id,
             reviewerId: randOf(managers).id,
@@ -642,6 +647,23 @@ async function main() {
         { category: 'GENERAL', key: 'app_name',    value: 'RMIC - İç Kontrol Sistemi' },
         { category: 'GENERAL', key: 'current_year', value: 2026 },
     ]});
+
+    // ── Planlama yılı, parametreler ve ekip/kapasite ─────────────────────────
+    // Takvimde iş yükü/kapasite göstergeleri ve kontrolcü seçimi ekip üyeliğine dayanır.
+    for (const planYear of [currentYear, currentYear + 1]) {
+        await prisma.planningYear.create({ data: { year: planYear, status: 'ACTIVE', createdById: uAdmin.id, note: 'Seed' } });
+        await prisma.planningParameter.createMany({
+            data: DEFAULT_PLANNING_PARAMS.map(p => ({
+                year: planYear, group: p.group, code: p.code, name: p.name, description: p.description ?? null, parentCode: p.parentCode ?? null,
+                value: p.value === null || p.value === undefined ? Prisma.JsonNull : (p.value as Prisma.InputJsonValue), isActive: p.isActive !== false, isSystem: !!p.isSystem, sortOrder: p.sortOrder ?? 0,
+            })),
+            skipDuplicates: true,
+        });
+        await prisma.planningTeamMember.createMany({
+            data: [...auditors, ...managers, uBurak].map(u => ({ year: planYear, userId: u.id, isActive: true, roleTitle: managers.includes(u) ? 'Yönetici' : 'İç Kontrol Uzmanı', expertiseCodes: [], areaCodes: [] })),
+        });
+    }
+    console.log('✅ Planlama yılları, parametreler ve ekip/kapasite');
 
     // ── Özet ─────────────────────────────────────────────────────────────────
     console.log('\n🎉 Seed tamamlandı!');

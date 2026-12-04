@@ -19,6 +19,7 @@ describe('Annual plan bulk assignments and year isolation', () => {
                 findMany: jest.fn(async ({ where }) => where.draftId === 'd2027' ? items : [{ ...items[0], draftId: 'd2026', assigneeId: null }]),
                 findUnique: jest.fn(async ({ where }) => items.find(i => i.controlId === where.draftId_controlId.controlId)),
                 upsert: jest.fn(async ({ where, update }) => Object.assign(items.find(i => i.controlId === where.draftId_controlId.controlId), update)),
+                updateMany: jest.fn(),
             },
             control: { findMany: jest.fn().mockResolvedValue(controls) },
             controlYearScope: { findMany: jest.fn().mockResolvedValue([]) },

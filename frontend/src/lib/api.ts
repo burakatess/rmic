@@ -764,6 +764,11 @@ class ApiClient {
         return this.request(`/controls/annual-plan/${year}/draft/items${buildQuery(scopeParams)}`, { method: 'POST', body: data });
     }
 
+    /** Spec 5.4 — envanterden yıllık planlama kayıtları (test üretmez, idempotent). */
+    async generateAnnualPlanFromInventory(year: number) {
+        return this.request<{ created: number; alreadyPlanned: number; withAssignments: number; year: number }>(`/controls/annual-plan/${year}/generate-from-inventory?scope=ORG`, { method: 'POST' });
+    }
+
     async bulkAnnualPlanDraftAction(year: number, data: {
         controlIds: string[]; action: 'ADD' | 'REMOVE' | 'ASSIGN'; frequency?: string; selectedMonths?: string[];
         assigneeId?: string; secondControllerId?: string; onlyMissing?: boolean; dryRun?: boolean; expectedRevision: number;

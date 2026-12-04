@@ -1,0 +1,186 @@
+// Yıllık Kontrol Takvimi — saf hesap modeli (spec 6.2–6.6). Kalıcı karar her zaman backend'dedir;
+// buradaki hesaplar yalnız kaydedilmemiş değişikliklerin anlık simülasyonu ve sürükleme kurallarıdır.
+import { computeMonthGroup, MONTH_LABELS_TR, REFERENCE_MONTH_INTERVAL } from '@/lib/month-group';
+import type { MonthlyRow, PlanRow, StaffRow } from '@/types/planning';
+
+/** Kaydedilmemiş satır değişikliği. months: dönemsel/arızi kontrolün yeni uygulama ayları (1-12). */
+export interface RowChange { months?: number[]; assigneeId?: string | null; secondControllerId?: string | null }
+export type Changes = Record<string, RowChange>;
+
+/** Testi başlamış/tamamlanmış ay kutucuğu taşınamaz (spec 10.3–10.4). */
+export const LOCKED_TEST_STATUSES = new Set(['DEVAM_EDIYOR', 'TAMAMLANDI', 'ONAYLANDI', 'ONAY_BEKLIYOR', 'GERI_GONDERILDI']);
+const MONTHLY_TEST_FREQUENCIES = new Set(['DAILY', 'WEEKLY', 'MONTHLY']);
+
+export const isMovable = (frequency: string) => frequency in REFERENCE_MONTH_INTERVAL || frequency === 'AD_HOC';
+
+/** Satırın test üretilecek ayları (spec 6.3): günlük/haftalık/aylık her ay bir test; dönemsel/arızi kendi ayları. */
+export function testMonths(row: PlanRow, change?: RowChange): number[] {
+    if (change?.months) return [...change.months].sort((a, b) => a - b);
+    if (MONTHLY_TEST_FREQUENCIES.has(row.frequency)) return row.counts.flatMap((count, index) => (count > 0 ? [index + 1] : []));
+    if (row.months.length) return [...row.months].sort((a, b) => a - b);
+    return row.counts.flatMap((count, index) => (count > 0 ? [index + 1] : []));
+}
+
+/**
+ * Bir aydaki (simüle edilmiş) çipin karşılık geldiği üretilmiş test. Backend bekleyen testi dönem
+ * sırasına göre taşır (control-scope.service scheduleChanges): n. çip n. testi taşır, kodu korunur.
+ */
+export function testForMonth(row: PlanRow, change: RowChange | undefined, month: number): { testNo: string; status: string; fromMonth: number } | null {
+    const byMonth = row.tests?.byMonth ?? {};
+    const generatedMonths = Object.keys(byMonth).map(Number).sort((a, b) => a - b);
+    const current = testMonths(row, change);
+    const index = current.indexOf(month);
+    // Kaydedilmemiş ya da kaydedilip henüz üretilmemiş taşıma: n. planlı ay n. üretilmiş testi taşır.
+    const fromMonth = index >= 0 && generatedMonths.length === current.length ? generatedMonths[index] : month;
+    return byMonth[fromMonth] ? { ...byMonth[fromMonth], fromMonth } : null;
+}
+
+/**
+ * Sürüklenen kutucuğun bırakılabileceği aylar (spec 6.4): dönemsel kontrolde aynı takvim penceresi
+ * (3 aylıkta Oca–Mar…), yıllık/arızide yılın tüm ayları; dolu aylar, geçerlilik başlangıcından önceki
+ * aylar ve (cari yılda) geçmiş aylar hariç. Geçmiş aya test ayrı yetki ve onayla eklenir (spec 9.3).
+ */
+export function allowedTargets(row: PlanRow, months: number[], from: number, opts: { year: number; today?: Date }): number[] {
+    const interval = row.frequency === 'AD_HOC' ? 12 : REFERENCE_MONTH_INTERVAL[row.frequency];
+    if (!interval) return [];
+    const window = Math.floor((from - 1) / interval);
+    const today = opts.today ?? new Date();
+    const firstOpen = opts.year < today.getFullYear() ? 13 : opts.year === today.getFullYear() ? today.getMonth() + 1 : 1;
+    const start = row.plannedStartDate ? new Date(row.plannedStartDate) : null;
+    const firstValid = start && start.getFullYear() === opts.year ? start.getMonth() + 1 : 1;
+    const result: number[] = [];
+    for (let month = window * interval + 1; month <= window * interval + interval; month++) {
+        if (month === from || months.includes(month)) continue;
+        if (month < firstOpen || month < firstValid) continue;
+        result.push(month);
+    }
+    return result;
+}
+
+/** Ay listesini kayıt biçimine çevirir: düzenli dizilim referans ayla, düzensiz dizilim ay adlarıyla saklanır. */
+export function monthsPayload(frequency: string, months: number[]): { referenceMonth: number | null; selectedMonths: string[] } {
+    const sorted = [...months].sort((a, b) => a - b);
+    const labels = sorted.map(month => MONTH_LABELS_TR[month - 1]);
+    if (frequency === 'AD_HOC') return { referenceMonth: null, selectedMonths: labels };
+    const regular = computeMonthGroup(frequency, sorted[0]);
+    const isRegular = regular.length === sorted.length && regular.every((month, index) => month === sorted[index]);
+    return isRegular ? { referenceMonth: sorted[0], selectedMonths: labels } : { referenceMonth: null, selectedMonths: labels };
+}
+
+/** Kaydedilmemiş değişiklikleri satıra uygular: ay kaydırması aylık uygulama/iş yükü dizilerini de kaydırır. */
+export function simulateRow(row: PlanRow, change?: RowChange): PlanRow {
+    if (!change) return row;
+    const next: PlanRow = { ...row, assigneeId: change.assigneeId !== undefined ? change.assigneeId : row.assigneeId,
+        secondControllerId: change.secondControllerId !== undefined ? change.secondControllerId : row.secondControllerId };
+    if (change.months) {
+        const before = testMonths(row);
+        const after = [...change.months].sort((a, b) => a - b);
+        const shift = (values: number[]) => {
+            const out = new Array(12).fill(0);
+            values.forEach((value, index) => { if (!before.includes(index + 1)) out[index] += value; });
+            before.forEach((month, index) => { const target = after[index]; if (target) out[target - 1] += values[month - 1]; });
+            return out;
+        };
+        next.counts = shift(row.counts);
+        next.monthlyWL = shift(row.monthlyWL);
+        next.monthlyFirst = shift(row.monthlyFirst);
+        next.monthlySecond = shift(row.monthlySecond);
+        next.months = after;
+    }
+    return next;
+}
+
+export type PlanningStatus = 'NOT_PLANNED' | 'REMOVING' | 'INCOMPLETE' | 'UNSAVED' | 'PENDING' | 'PLANNED';
+export const PLANNING_STATUS_LABEL: Record<PlanningStatus, string> = {
+    NOT_PLANNED: 'Planlanmadı', REMOVING: 'Plandan çıkarılacak', INCOMPLETE: 'Eksik', UNSAVED: 'Kaydedilmedi', PENDING: 'Onay bekliyor', PLANNED: 'Planlandı',
+};
+
+/** Eksik planlama alanları (spec 7.1): kontrolcü, takvim ve süre. */
+export function missingFields(row: PlanRow): string[] {
+    const missing: string[] = [];
+    if (!row.assigneeId) missing.push('1. kontrolcü');
+    // Test üretimi periyodik kontrolde iki kontrolcüyü de ister (backend previewApply assignmentBlocked).
+    if ((row.secondRequired || row.frequency !== 'AD_HOC') && !row.secondControllerId) missing.push('2. kontrolcü');
+    if (testMonths(row).length === 0) missing.push('takvim');
+    if (!(row.unitTotal > 0)) missing.push('tahmini süre');
+    return missing;
+}
+
+export function planningStatus(row: PlanRow, changed: boolean): PlanningStatus {
+    if (!row.inScope) return row.inDraft ? 'REMOVING' : 'NOT_PLANNED';
+    if (changed) return 'UNSAVED';
+    if (missingFields(row).length) return 'INCOMPLETE';
+    if (row.inDraft && !row.draftApplied) return 'PENDING';
+    return 'PLANNED';
+}
+
+export type GenerationStatus = 'NONE' | 'PARTIAL' | 'DONE' | 'NA';
+export function generationStatus(row: PlanRow): { status: GenerationStatus; generated: number; planned: number } {
+    const planned = row.inScope ? testMonths(row).length : 0;
+    const generated = row.tests?.generated ?? 0;
+    if (!row.inScope && generated === 0) return { status: 'NA', generated, planned };
+    if (generated === 0) return { status: 'NONE', generated, planned };
+    return { status: generated >= planned ? 'DONE' : 'PARTIAL', generated, planned };
+}
+
+export interface LiveKpis {
+    plannedControls: number; plannedTests: number; monthlyTests: number[]; monthlyWL: number[]; monthlyCap: number[]; monthlyUtil: number[];
+    totalWL: number; totalCap: number; util: number; overMonths: number[]; unassigned: number; incomplete: number; notGenerated: number; notPlanned: number;
+    byPerson: { userId: string; name: string; wl: number; cap: number; util: number }[];
+    byDirectorate: { id: string; tests: number; wl: number }[];
+}
+
+/** Spec 6.6 göstergeleri — simüle edilmiş satırlardan (kaydedilmemiş değişiklikler dahil). */
+export function liveKpis(rows: PlanRow[], monthly: MonthlyRow[], staff: StaffRow[], overThreshold: number): LiveKpis {
+    const planned = rows.filter(row => row.inScope);
+    const monthlyTests = new Array(12).fill(0);
+    const monthlyWL = new Array(12).fill(0);
+    const people = new Map<string, number>();
+    const dirs = new Map<string, { tests: number; wl: number }>();
+    let plannedTests = 0;
+    for (const row of planned) {
+        const months = testMonths(row);
+        plannedTests += months.length;
+        months.forEach(month => { monthlyTests[month - 1]++; });
+        row.monthlyWL.forEach((value, index) => { monthlyWL[index] += value; });
+        if (row.assigneeId) people.set(row.assigneeId, (people.get(row.assigneeId) ?? 0) + row.firstWL);
+        if (row.secondControllerId) people.set(row.secondControllerId, (people.get(row.secondControllerId) ?? 0) + row.secondWL);
+        const dir = dirs.get(row.directorateId ?? '—') ?? { tests: 0, wl: 0 };
+        dir.tests += months.length;
+        dir.wl += row.workload;
+        dirs.set(row.directorateId ?? '—', dir);
+    }
+    const monthlyCap = monthly.map(month => month.cap);
+    const monthlyUtil = monthlyWL.map((wl, index) => (monthlyCap[index] ? wl / monthlyCap[index] : 0));
+    const totalWL = monthlyWL.reduce((a, b) => a + b, 0);
+    const totalCap = monthlyCap.reduce((a, b) => a + b, 0);
+    const staffById = new Map(staff.map(person => [person.userId, person]));
+    return {
+        plannedControls: planned.length, plannedTests, monthlyTests, monthlyWL, monthlyCap, monthlyUtil, totalWL, totalCap,
+        util: totalCap ? totalWL / totalCap : 0,
+        overMonths: monthlyUtil.flatMap((util, index) => (monthlyCap[index] && util > overThreshold ? [index + 1] : [])),
+        unassigned: planned.filter(row => !row.assigneeId || ((row.secondRequired || row.frequency !== 'AD_HOC') && !row.secondControllerId)).length,
+        incomplete: planned.filter(row => missingFields(row).length > 0).length,
+        notGenerated: planned.filter(row => (row.tests?.generated ?? 0) === 0).length,
+        notPlanned: rows.filter(row => !row.inScope).length,
+        byPerson: [...people.entries()].map(([userId, wl]) => {
+            const person = staffById.get(userId);
+            const cap = person?.cap.capacity ?? 0;
+            return { userId, name: person?.name ?? 'Ekip dışı', wl, cap, util: cap ? wl / cap : 0 };
+        }).sort((a, b) => b.util - a.util || b.wl - a.wl),
+        byDirectorate: [...dirs.entries()].map(([id, value]) => ({ id, ...value })).sort((a, b) => b.tests - a.tests),
+    };
+}
+
+/** Kaydedilmemiş değişiklikleri backend taslak kalemlerine çevirir. */
+export function changesToItems(rows: Map<string, PlanRow>, changes: Changes) {
+    return Object.entries(changes).flatMap(([controlId, change]) => {
+        const row = rows.get(controlId);
+        if (!row) return [];
+        const item: Record<string, unknown> = { controlId, inScope: true };
+        if (change.months) Object.assign(item, { frequency: row.frequency, ...monthsPayload(row.frequency, change.months), reason: 'Takvimde ay değişikliği' });
+        if (change.assigneeId !== undefined) item.assigneeId = change.assigneeId ?? '';
+        if (change.secondControllerId !== undefined) item.secondControllerId = change.secondControllerId ?? '';
+        return [item];
+    });
+}

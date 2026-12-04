@@ -6,7 +6,6 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import api from '@/lib/api';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { useToast } from '@/components/ui/Toast';
-import ScopeAddModal from '@/components/modals/ScopeAddModal';
 import { readPlanningYear } from '@/components/controls/planning/PlanningContext';
 import { PermissionGate } from '@/components/auth/AuthProvider';
 import { FREQUENCY_LABELS } from '@/lib/control-labels';
@@ -357,6 +356,21 @@ function ControlInventory() {
         </th>
     );
 
+    const [generating, setGenerating] = useState(false);
+    const generatePlan = async () => {
+        setGenerating(true);
+        try {
+            const result = await api.generateAnnualPlanFromInventory(year);
+            success('Yıllık plan kayıtları hazır', result.created
+                ? `${result.created} kontrol takvime alındı${result.alreadyPlanned ? `, ${result.alreadyPlanned} kontrol zaten planlıydı` : ''}.`
+                : `Tüm kontroller zaten planlı (${result.alreadyPlanned}).`);
+            setScopeModalOpen(false);
+            router.push(`/controls/planning/calendar?year=${year}`);
+        } catch (err) {
+            showError('Plan üretilemedi', err instanceof Error ? err.message : undefined);
+        } finally { setGenerating(false); }
+    };
+
     const tabs: Array<{ key: TabKey; label: string }> = [
         { key: 'all', label: 'Tümü' }, { key: 'active', label: 'Aktif' }, { key: 'overdue', label: 'Test gecikmiş' },
         { key: 'findings', label: 'Bulgulu' }, { key: 'mine', label: 'Benim' },
@@ -562,13 +576,19 @@ function ControlInventory() {
                 </div>
             </section>
 
-            <ScopeAddModal
-                open={scopeModalOpen}
-                onClose={() => setScopeModalOpen(false)}
-                controlIds={selectedRows.size ? Array.from(selectedRows) : controls.map(row => row.id)}
-                initialYear={year}
-                onSuccess={year => { setSelectedRows(new Set()); router.push(`/controls/planning/calendar?year=${year}`); }}
-            />
+            <Modal open={scopeModalOpen} onClose={() => { if (!generating) setScopeModalOpen(false); }} size="md"
+                title={`${year} Yıllık BT İç Kontrol Planını Üret`}
+                description="Seçili yılın envanterindeki aktif kontroller Yıllık Kontrol Takvimi'ne alınır. Bu adımda kontrol testi oluşturulmaz."
+                footer={<div className="flex justify-end gap-2">
+                    <Button variant="outline" size="sm" onClick={() => setScopeModalOpen(false)} disabled={generating}>Vazgeç</Button>
+                    <Button size="sm" loading={generating} onClick={generatePlan} data-testid="generate-annual-plan-confirm">Planı üret ve takvime git</Button>
+                </div>}>
+                <ul className="list-disc space-y-1 pl-5 text-sm text-slate-700">
+                    <li>Kontroller {year}-BTK-XXXX planlama koduyla takvime alınır; envanterdeki ana kod (BTK-XXXX) değişmez.</li>
+                    <li>Aylar kontrol periyoduna göre varsayılan olarak dağıtılır; kontrolcüler önceki yıldan veya kontrol tanımından gelir.</li>
+                    <li>Daha önce planlanmış kontroller korunur; yalnız eksik olanlar eklenir. Tekrar çalıştırmak mükerrer kayıt oluşturmaz.</li>
+                </ul>
+            </Modal>
             <Modal open={deleteOpen} onClose={() => !deleting && setDeleteOpen(false)} size="md"
                 title={`${selectedRows.size} kontrol için silme talebi`}
                 description="Yalnız geçmişi olmayan kontrol silinebilir (başlamış/tamamlanmış testi, bulgusu veya aksiyonu yok); öyleyse kontrolü pasifleştirin. Talep yönetici onayına gider; onaylanınca başlamamış testler ve dönem kontrolleri iptal edilir, kayıt denetim için korunur."

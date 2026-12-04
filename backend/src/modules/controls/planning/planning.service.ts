@@ -74,6 +74,22 @@ export class PlanningService {
         });
         const items: PlanItemInput[] = [];
         const controlMeta: Record<string, any> = {};
+        // Takvim "Test Üretim Durumu" ve ay kutucuklarının kilidi: yılın operasyonel testleri (iptal/kapsam dışı hariç).
+        const yearTests = await db.controlTest.findMany({
+            where: { year, deletedAt: null, controlId: { in: controls.map(c => c.id) }, status: { notIn: ['IPTAL', 'KAPSAM_DISI'] } },
+            select: { controlId: true, testNo: true, status: true, plannedDate: true, planningOccurrenceId: true },
+            orderBy: { plannedDate: 'asc' },
+        });
+        type TestStat = { generated: number; started: number; completed: number; byMonth: Record<number, { testNo: string; status: string }> };
+        const testStats = new Map<string, TestStat>();
+        for (const test of yearTests) {
+            const stat = testStats.get(test.controlId) ?? { generated: 0, started: 0, completed: 0, byMonth: {} };
+            stat.generated++;
+            if (test.status !== 'BEKLIYOR') stat.started++;
+            if (test.status === 'TAMAMLANDI' || test.status === 'ONAYLANDI') stat.completed++;
+            if (test.plannedDate) stat.byMonth[new Date(test.plannedDate).getMonth() + 1] = { testNo: test.testNo, status: test.status };
+            testStats.set(test.controlId, stat);
+        }
         for (const c of controls) {
             const scope = c.yearScopes[0];
             const activeScope = scope && scope.status === 'ACTIVE' ? scope : null;
@@ -122,6 +138,8 @@ export class PlanningService {
                 hasScope: !!activeScope, scopeId: activeScope?.id ?? null, scopeCode: activeScope?.code ?? null, removedScope: scope?.status === 'REMOVED',
                 inDraft: !!di, occurrences: di?.occurrences ?? [], retrospectiveReason: di?.retrospectiveReason ?? null, referenceMonth, controlDate: di?.controlDate ?? activeScope?.controlDate ?? null,
                 pendingAction: di ? (di.inScope === !!activeScope ? 'MODIFY' : di.inScope ? 'ADD' : 'REMOVE') : 'NONE',
+                draftApplied: !!di?.appliedAt,
+                tests: testStats.get(c.id) ?? { generated: 0, started: 0, completed: 0, byMonth: {} },
                 versionBehind: !!activeScope && activeScope.controlVersion != null && c.version > activeScope.controlVersion,
                 version: c.version, plannedStartDate: startY, plannedEndDate: endY, planningNote: di?.planningNote ?? activeScope?.planningNote ?? null,
                 yearOverrides: Object.fromEntries(YEAR_FIELDS.map((f) => [f, (di as any)?.[f] ?? (activeScope as any)?.[f] ?? null])),

@@ -19,7 +19,7 @@ describe('Annual plan explicit task assignment decisions', () => {
             },
             $queryRaw: jest.fn().mockResolvedValue([{ value: 42 }]),
             annualPlanDraft: { findUnique: jest.fn().mockResolvedValue({ id: 'd2027', revision: 1, status: 'APPROVED', approvedRevision: 1 }), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
-            annualPlanDraftItem: { findMany: jest.fn().mockResolvedValue([item]) },
+            annualPlanDraftItem: { findMany: jest.fn().mockResolvedValue([item]), updateMany: jest.fn() },
             control: { findMany: jest.fn().mockResolvedValue([control]) },
             controlYearScope: { findMany: jest.fn().mockResolvedValue([scope]), findUnique: jest.fn().mockResolvedValue(scope), update: jest.fn(async ({ data }) => ({ ...scope, ...data })) },
             controlTest: {
