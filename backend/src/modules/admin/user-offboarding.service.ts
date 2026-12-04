@@ -216,6 +216,10 @@ export class UserOffboardingService {
             // Doküman Yönetimi (2026-12): oluşturma/yükleme/sahiplik geçmişi. (Nesne erişim izni geçmiş değildir; tam silmede cascade.)
             () => q.document.count({ where: { OR: [{ ownerId: userId }, { createdById: userId }] } }),
             () => q.documentVersion.count({ where: { uploadedById: userId } }),
+            // Doküman karşılaştırma (Aşama 3): karşılaştırma, geçici yükleme ve değişiklik değerlendirmesi geçmiştir.
+            () => q.docComparison.count({ where: { createdById: userId } }),
+            () => q.docTempUpload.count({ where: { createdById: userId } }),
+            () => q.docComparisonChange.count({ where: { reviewedById: userId } }),
         ];
         let total = 0;
         for (const run of queries) total += await run(); // sıralı (transaction istemcisi)

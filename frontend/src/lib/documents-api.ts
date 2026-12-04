@@ -123,3 +123,77 @@ export async function saveDownload(id: string, v: DocVersion) {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+// ---------- Karşılaştırma (Aşama 3) ----------
+
+export type CompareStatus = 'QUEUED' | 'RUNNING' | 'DONE' | 'FAILED';
+export type ChangeKind = 'UNCHANGED' | 'ADDED' | 'REMOVED' | 'MODIFIED' | 'MOVED';
+export type ChangeReview = 'OPEN' | 'CONFIRMED' | 'DISMISSED';
+export type ChangeSignal = 'DEADLINE_CHANGE' | 'DATE_CHANGE' | 'NUMBER_CHANGE' | 'OBLIGATION_CHANGE' | 'RENUMBERED';
+
+export interface TempUpload {
+    id: string; fileName: string; extension: string; sizeBytes: number; sha256: string; classification: DocClassification; classificationLabel: string;
+    scanStatus: ScanStatus; scanDetail: string | null; extractStatus: ExtractStatus; extractError: string | null; pageCount: number | null; charCount: number | null;
+    expiresAt: string; createdAt: string; ready: boolean; failed: boolean;
+}
+
+export interface CompareSummary {
+    unchanged: number; added: number; removed: number; modified: number; moved: number;
+    sourceSections: number; targetSections: number; similarity: number; signals: Partial<Record<ChangeSignal, number>>;
+}
+
+interface SideVersionRef { id: string; versionNo: number; documentId: string; document: { id: string; code: string; title: string } }
+
+export interface ComparisonHeader {
+    id: string; code: string; mode: string; status: CompareStatus; statusLabel: string; error: string | null;
+    sourceLabel: string; targetLabel: string; classification: DocClassification; classificationLabel: string;
+    summary: CompareSummary | null; contentPurgedAt: string | null; createdAt: string; finishedAt: string | null;
+    sourceVersion: SideVersionRef | null; targetVersion: SideVersionRef | null;
+    sourceTemp: { id: string; fileName: string; expiresAt: string } | null; targetTemp: { id: string; fileName: string; expiresAt: string } | null;
+}
+
+export interface DiffOp { op: 'eq' | 'del' | 'ins'; text: string }
+export interface SignalDetail { [k: string]: { removed: string[]; added: string[] } | undefined }
+
+export interface ComparisonChange {
+    id: string; seq: number; kind: ChangeKind;
+    sourcePath: string | null; sourceHeading: string | null; sourceText: string | null;
+    targetPath: string | null; targetHeading: string | null; targetText: string | null;
+    similarity: number | null; ops: DiffOp[] | null; signals: ChangeSignal[]; signalDetail: SignalDetail | null;
+    review: ChangeReview; reviewNote: string | null; reviewedAt: string | null; reviewedBy: PersonRef | null;
+}
+
+export interface ComparisonDetail extends ComparisonHeader { changes: ComparisonChange[] }
+
+export type CompareSide = { versionId: string } | { tempUploadId: string };
+
+export const CHANGE_KIND_LABEL: Record<ChangeKind, string> = {
+    UNCHANGED: 'Değişmedi', ADDED: 'Eklendi', REMOVED: 'Silindi', MODIFIED: 'Değişti', MOVED: 'Yeri değişti',
+};
+export const CHANGE_KIND_VARIANT: Record<ChangeKind, 'neutral' | 'success' | 'critical' | 'warning' | 'info'> = {
+    UNCHANGED: 'neutral', ADDED: 'success', REMOVED: 'critical', MODIFIED: 'warning', MOVED: 'info',
+};
+export const SIGNAL_LABEL: Record<ChangeSignal, string> = {
+    DEADLINE_CHANGE: 'Süre değişikliği', DATE_CHANGE: 'Tarih değişikliği', NUMBER_CHANGE: 'Oran/tutar değişikliği',
+    OBLIGATION_CHANGE: 'Yükümlülük ifadesi değişikliği', RENUMBERED: 'Yeniden numaralandı',
+};
+export const SIGNAL_DETAIL_KEY: Partial<Record<ChangeSignal, string>> = {
+    DEADLINE_CHANGE: 'deadlines', DATE_CHANGE: 'dates', NUMBER_CHANGE: 'numbers', OBLIGATION_CHANGE: 'obligations',
+};
+export const COMPARE_STATUS_VARIANT: Record<CompareStatus, 'info' | 'success' | 'critical' | 'warning'> = {
+    QUEUED: 'info', RUNNING: 'info', DONE: 'success', FAILED: 'critical',
+};
+export const REVIEW_LABEL: Record<ChangeReview, string> = { OPEN: 'Değerlendirilmedi', CONFIRMED: 'Önemli', DISMISSED: 'Önemsiz' };
+
+export const comparisonsApi = {
+    uploadTemp: (form: FormData, onProgress?: (p: number) => void) => api.uploadMultipart<TempUpload>('/document-temp-uploads', form, onProgress),
+    temps: () => api.request<TempUpload[]>('/document-temp-uploads'),
+    temp: (id: string) => api.request<TempUpload>(`/document-temp-uploads/${id}`),
+    removeTemp: (id: string) => api.request<{ deleted: boolean }>(`/document-temp-uploads/${id}`, { method: 'DELETE' }),
+    create: (source: CompareSide, target: CompareSide) => api.request<ComparisonDetail>('/document-comparisons', { method: 'POST', body: { source, target } }),
+    list: (page = 1, pageSize = 20) => api.request<{ total: number; page: number; pageSize: number; data: ComparisonHeader[] }>(`/document-comparisons${qs({ page, pageSize })}`),
+    get: (id: string) => api.request<ComparisonDetail>(`/document-comparisons/${id}`),
+    review: (id: string, changeId: string, review: ChangeReview, note?: string) =>
+        api.request<Pick<ComparisonChange, 'id' | 'review' | 'reviewNote' | 'reviewedAt' | 'reviewedBy'>>(`/document-comparisons/${id}/changes/${changeId}`, { method: 'PATCH', body: note?.trim() ? { review, note: note.trim() } : { review } }),
+    remove: (id: string) => api.request<{ deleted: boolean }>(`/document-comparisons/${id}`, { method: 'DELETE' }),
+};

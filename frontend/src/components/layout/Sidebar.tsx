@@ -166,7 +166,7 @@ const navigation: NavItem[] = [
         ],
     },
     {
-        // Doküman Yönetimi (2026-12): Aşama 2'de depo; karşılaştırma/raporlar sonraki aşamalarda eklenir.
+        // Doküman Yönetimi (2026-12): depo (Aşama 2), karşılaştırma (Aşama 3); raporlar sonraki aşamalarda eklenir.
         label: 'Doküman Yönetimi',
         permission: 'document:view',
         icon: (
@@ -178,6 +178,7 @@ const navigation: NavItem[] = [
         ),
         children: [
             { label: 'Doküman Deposu', href: '/documents' },
+            { label: 'Karşılaştırma', href: '/documents/compare', permission: 'document:compare' },
         ],
     },
     {
