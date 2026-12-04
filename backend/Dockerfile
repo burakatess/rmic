@@ -27,6 +27,8 @@ RUN npx prisma generate
 RUN chmod +x docker-entrypoint.sh
 
 COPY --from=builder /app/dist ./dist
+# PDF raporları için gömülü yazı tipleri (Noto Sans, OFL) — bkz. assets/fonts/README.md
+COPY assets ./assets
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=3s --start-period=15s \

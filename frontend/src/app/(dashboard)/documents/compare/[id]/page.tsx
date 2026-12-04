@@ -7,8 +7,8 @@ import { PageShell, PageHeader, Button, StatusBadge, Input, Modal } from '@/comp
 import { useToast } from '@/components/ui/Toast';
 import { PermissionGate, useAuth } from '@/components/auth';
 import {
-    comparisonsApi, AI_CATEGORY_LABEL, AI_SEVERITY_LABEL, AI_SEVERITY_VARIANT, PII_LABEL, CHANGE_KIND_LABEL, CHANGE_KIND_VARIANT, CLASS_VARIANT, COMPARE_STATUS_VARIANT, REVIEW_LABEL, SIGNAL_DETAIL_KEY, SIGNAL_LABEL, personName,
-    type AiSeverity, type AiStatus, type ChangeKind, type ChangeReview, type ChangeSignal, type ComparisonChange, type ComparisonDetail, type DiffOp,
+    comparisonsApi, saveBlob, REPORT_FORMAT_LABEL, AI_CATEGORY_LABEL, AI_SEVERITY_LABEL, AI_SEVERITY_VARIANT, PII_LABEL, CHANGE_KIND_LABEL, CHANGE_KIND_VARIANT, CLASS_VARIANT, COMPARE_STATUS_VARIANT, REVIEW_LABEL, SIGNAL_DETAIL_KEY, SIGNAL_LABEL, personName,
+    type AiSeverity, type AiStatus, type ReportFormat, type ReportHistoryEntry, type ChangeKind, type ChangeReview, type ChangeSignal, type ComparisonChange, type ComparisonDetail, type DiffOp,
 } from '@/lib/documents-api';
 
 const fmtDateTime = (d?: string | null) => (d ? new Date(d).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' }) : '—');
@@ -98,7 +98,7 @@ function ComparisonResult() {
                 <div><div className="text-xs font-semibold uppercase text-slate-500">Hedef (yeni)</div><div className="mt-0.5 text-slate-800">{sideLink(data.targetVersion, data.targetLabel)}</div></div>
                 <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 md:col-span-2">
                     <StatusBadge variant={CLASS_VARIANT[data.classification]} size="sm">{data.classificationLabel}</StatusBadge>
-                    <span>Yöntem: kural tabanlı (yapay zekâ kullanılmadı)</span>
+                    <span>Yöntem: {data.mode === 'HYBRID' ? 'hibrit (kural tabanlı + yapay zekâ önerisi)' : 'kural tabanlı (yapay zekâ kullanılmadı)'}</span>
                     <span>· Oluşturma {fmtDateTime(data.createdAt)}</span>
                     {data.finishedAt && <span>· Bitiş {fmtDateTime(data.finishedAt)}</span>}
                 </div>
@@ -126,6 +126,8 @@ function ComparisonResult() {
             )}
 
             {data.status === 'DONE' && ai && <AiPanel comparisonId={data.id} status={ai} onStarted={load} />}
+
+            {data.status === 'DONE' && <ReportPanel comparisonId={data.id} code={data.code} aiRunning={aiRunning} />}
 
             {data.status === 'DONE' && !data.contentPurgedAt && (
                 <>
@@ -363,6 +365,82 @@ function AiPanel({ comparisonId, status, onStarted }: { comparisonId: string; st
                     </ul>
                 </Modal>
             )}
+        </section>
+    );
+}
+
+const fmtBytes = (n: number | null) => (n == null ? '' : n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+
+/** Rapor indirme (PDF/DOCX/XLSX/HTML) + geçmiş. Rapor her indirmede yeniden üretilir; geçmiş denetim kayıtlarından gelir. */
+function ReportPanel({ comparisonId, code, aiRunning }: { comparisonId: string; code: string; aiRunning: boolean }) {
+    const { hasPermission } = useAuth();
+    const { error: showError, success } = useToast();
+    const [busy, setBusy] = useState<ReportFormat | null>(null);
+    const [history, setHistory] = useState<ReportHistoryEntry[] | null>(null);
+    const [open, setOpen] = useState(false);
+    const allowed = hasPermission('document:report:export');
+
+    const loadHistory = useCallback(async () => {
+        try { setHistory(await comparisonsApi.reportHistory(comparisonId)); } catch { setHistory(null); }
+    }, [comparisonId]);
+    useEffect(() => { if (!allowed) return; loadHistory(); }, [allowed, loadHistory]);
+
+    if (!allowed) {
+        return <p className="mb-4 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs text-slate-500">Rapor indirme yetkiniz yok (document:report:export).</p>;
+    }
+
+    const download = async (format: ReportFormat) => {
+        setBusy(format);
+        try {
+            const { blob, fileName } = await comparisonsApi.report(comparisonId, format);
+            saveBlob(blob, fileName || `${code}-karsilastirma-raporu.${format}`);
+            success('Rapor hazırlandı', REPORT_FORMAT_LABEL[format]);
+            loadHistory();
+        } catch (e) { showError('Rapor alınamadı', e instanceof Error ? e.message : 'Beklenmeyen hata'); } finally { setBusy(null); }
+    };
+
+    return (
+        <section aria-label="Rapor" className="mb-4 rounded-xl border border-slate-200 bg-white p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <h2 className="text-sm font-semibold text-slate-800">Rapor</h2>
+                    <p className="mt-0.5 text-xs text-slate-500">Özet, sinyaller, değişiklikler, değerlendirmeleriniz ve (varsa) AI önerileri. Her sayfada gizlilik sınıfı yazılır.</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                    {(['pdf', 'docx', 'xlsx', 'html'] as ReportFormat[]).map(f => (
+                        <Button key={f} size="sm" variant={f === 'pdf' ? 'primary' : 'outline'} loading={busy === f} disabled={!!busy} onClick={() => download(f)}>
+                            {REPORT_FORMAT_LABEL[f]}
+                        </Button>
+                    ))}
+                </div>
+            </div>
+            {aiRunning && <p className="mt-2 text-xs text-amber-700">AI analizi sürüyor; şimdi alınan rapor AI önerilerini içermez.</p>}
+            <div className="mt-3 border-t border-slate-100 pt-2">
+                <button type="button" className="text-xs font-medium text-blue-700 hover:underline" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+                    Rapor geçmişi {history ? `(${history.length})` : ''} {open ? '▲' : '▼'}
+                </button>
+                {open && (
+                    history === null ? <p className="mt-2 text-xs text-slate-500">Geçmiş yüklenemedi.</p>
+                        : history.length === 0 ? <p className="mt-2 text-xs text-slate-500">Henüz rapor alınmadı.</p>
+                            : (
+                                <table className="mt-2 w-full text-left text-xs">
+                                    <thead className="text-slate-500"><tr><th className="py-1 pr-2 font-medium">Tarih</th><th className="pr-2 font-medium">Biçim</th><th className="pr-2 font-medium">Alan</th><th className="pr-2 font-medium">İçerik</th><th className="font-medium">Bütünlük (SHA-256)</th></tr></thead>
+                                    <tbody>
+                                        {history.map(h => (
+                                            <tr key={h.id} className="border-t border-slate-100 text-slate-700">
+                                                <td className="py-1 pr-2 whitespace-nowrap">{fmtDateTime(h.createdAt)}</td>
+                                                <td className="pr-2">{h.formatLabel}{h.bytes != null ? <span className="text-slate-400"> · {fmtBytes(h.bytes)}</span> : null}</td>
+                                                <td className="pr-2">{h.user ?? '—'}</td>
+                                                <td className="pr-2">{h.changes ?? 0} değişiklik{h.includesAi ? ' · AI önerili' : ''}</td>
+                                                <td className="font-mono text-[10px] text-slate-500" title={h.sha256 ?? ''}>{h.sha256 ? `${h.sha256.slice(0, 16)}…` : '—'}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            )
+                )}
+                {open && <p className="mt-2 text-[11px] text-slate-400">Rapor dosyaları sunucuda saklanmaz; geçmiş, denetim kaydındaki indirme olaylarıdır. Aynı karşılaştırma sonradan değerlendirilirse yeni rapor farklı olabilir.</p>}
+            </div>
         </section>
     );
 }

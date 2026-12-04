@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { JwtAuthGuard, RolesGuard } from '../../../common/guards';
@@ -7,7 +8,8 @@ import type { RequestUser, UploadedDoc } from '../documents.service';
 import { TempUploadService } from './temp-upload.service';
 import { ComparisonService } from './comparison.service';
 import { ComparisonAiService } from './ai/comparison-ai.service';
-import { CreateComparisonDto, CreateTempUploadDto, ListComparisonsQueryDto, ReviewChangeDto } from './comparison.dto';
+import { ComparisonReportService } from './report/comparison-report.service';
+import { ComparisonReportQueryDto, CreateComparisonDto, CreateTempUploadDto, ListComparisonsQueryDto, ReviewChangeDto } from './comparison.dto';
 
 const HARD_MAX_BYTES = 50 * 1024 * 1024;
 const upload = FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: HARD_MAX_BYTES, files: 1, fields: 5 } });
@@ -51,7 +53,7 @@ export class TempUploadsController {
 @Controller('document-comparisons')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class ComparisonsController {
-    constructor(private readonly comparisons: ComparisonService, private readonly ai: ComparisonAiService) { }
+    constructor(private readonly comparisons: ComparisonService, private readonly ai: ComparisonAiService, private readonly reports: ComparisonReportService) { }
 
     @Post()
     @RequirePermissions('document:compare')
@@ -83,6 +85,26 @@ export class ComparisonsController {
     @RequirePermissions('document:compare', 'document:compare:ai')
     aiRequest(@CurrentUser() user: RequestUser, @Param('id') id: string) {
         return this.ai.request(user, id);
+    }
+
+    /** Rapor indir (HTML/DOCX/XLSX/PDF). Her indirme yeniden üretilir ve denetim kaydına yazılır. */
+    @Get(':id/report')
+    @RequirePermissions('document:compare', 'document:report:export')
+    async report(@CurrentUser() user: RequestUser, @Param('id') id: string, @Query() q: ComparisonReportQueryDto, @Req() req: Request, @Res() res: Response) {
+        const f = await this.reports.export(user, id, q.format, { ip: req.ip, userAgent: req.headers['user-agent'] });
+        res.setHeader('Content-Type', f.mimeType);
+        res.setHeader('Content-Length', String(f.data.length));
+        res.setHeader('Content-Disposition', `attachment; filename="${f.fileName}"; filename*=UTF-8''${encodeURIComponent(f.fileName)}`);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.end(f.data);
+    }
+
+    /** Bu karşılaştırma için alınan raporların geçmişi (denetim kayıtlarından). */
+    @Get(':id/reports')
+    @RequirePermissions('document:compare', 'document:report:export')
+    reportHistory(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+        return this.reports.history(user, id);
     }
 
     @Patch(':id/changes/:changeId')

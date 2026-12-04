@@ -42,3 +42,8 @@ export class ReviewChangeDto {
     @IsOptional() @IsString() @MaxLength(1000)
     note?: string;
 }
+
+export class ComparisonReportQueryDto {
+    @IsIn(['html', 'docx', 'xlsx', 'pdf'], { message: 'Geçersiz rapor biçimi (html, docx, xlsx, pdf)' })
+    format!: 'html' | 'docx' | 'xlsx' | 'pdf';
+}
