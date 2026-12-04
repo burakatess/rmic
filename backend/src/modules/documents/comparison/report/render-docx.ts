@@ -1,13 +1,12 @@
+import {
+    AlignmentType, BorderStyle, Document, Footer, Header, HeadingLevel, Packer, PageNumber, Paragraph, ShadingType,
+    Table, TableCell, TableLayoutType, TableRow, TextRun, WidthType,
+} from 'docx';
 import { formatDateTime, type ComparisonReportModel, type ReportChange } from './report-model';
 
 const KIND_COLOR: Record<string, string> = { ADDED: '166534', REMOVED: '991B1B', MODIFIED: '92400E', MOVED: '1E40AF' };
 
 export async function renderDocx(m: ComparisonReportModel): Promise<Buffer> {
-    const {
-        Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, WidthType, HeadingLevel, AlignmentType,
-        Header, Footer, PageNumber, ShadingType, BorderStyle, TableLayoutType,
-    } = await import('docx');
-
     const FONT = 'Calibri';
     const run = (text: string, o: { bold?: boolean; color?: string; size?: number; italics?: boolean } = {}) =>
         new TextRun({ text, font: FONT, size: o.size ?? 20, bold: o.bold, color: o.color, italics: o.italics });

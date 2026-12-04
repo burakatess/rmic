@@ -55,6 +55,7 @@ Tarih: 2026-12-04 · Dal: `feat/dokuman-yonetimi-5` · Önkoşul: Aşama 4 (PR #
 - macOS Önizleme (QuickLook), DOCX'teki sabit tablo genişliğini tam uygulamıyor (kısa tablolar daralıyor). Word sabit yerleşimi uygular. Word ile görsel kontrol bu ortamda yapılamadı.
 - Çapraz kaynak kurulumunda (`FRONTEND_URL` ≠ API kaynağı) tarayıcı `Content-Disposition` başlığını okuyamaz. Arayüz bu durumda aynı dosya adını kendisi üretir.
 - Raporlar tek tek indirilir. Toplu/zamanlanmış rapor yok.
+- e2e testinde PDF metni okunmaz (pdfjs, Jest e2e yapılandırmasında VM modülleri ister); PDF metni ve her sayfadaki işaret birim testinde (`npm test`, bayraklı) doğrulanır. `docx` statik içe aktarılır (dinamik `import()` Jest e2e'de çalışmıyordu).
 
 ## Canlıya alma
 
