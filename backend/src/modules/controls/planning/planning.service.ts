@@ -1,8 +1,11 @@
+import { loadOrganization } from './planning-organization';
 import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { AccessScopeService } from '../../../common/services/access-scope.service';
 import { controllerIneligibility, type EligibilityCandidate } from '../../../common/services/controller-eligibility';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma';
+import type { MonthAssignment } from '../month-assignment';
+import { computePeriodCode } from '../period-code.util';
 import { scopeMonthsFor, TURKISH_MONTH_INDEX, usesReferenceMonth } from '../control-period.util';
 import {
     compute, defaultMonths, freqInfo, PlanItemInput, PlanningInput, PlanningResult, scenario, ScenarioParams, suggestAssignments, suggestMonths,
@@ -48,12 +51,24 @@ export class PlanningService {
             db.controlOptimizationGroup.findMany(),
             db.annualPlanDraft.findUnique({ where: { year }, select: { id: true, status: true, revision: true } }),
         ]);
+        const organization = await loadOrganization(db, year);
+        const directors = new Map(organization.directorates.map(row => [row.id, row]));
         const controls = await db.control.findMany({
-            where: { deletedAt: null },
+            where: {
+                deletedAt: null,
+                OR: [
+                    { inventoryYears: { some: { year } } },
+                    { inventoryYears: { none: {} } },
+                    { yearScopes: { some: { year } } },
+                    ...(draft ? [{ annualPlanDraftItems: { some: { draftId: draft.id } } }] : []),
+                ],
+            },
             include: {
                 ...SNAPSHOT_CONTROL_INCLUDE,
+                inventoryYears: { where: { year }, select: { definition: true } },
                 yearScopes: { where: { year } },
-                annualPlanDraftItems: draft ? { where: { draftId: draft.id } } : { where: { id: '__none__' } },
+                annualPlanDraftItems: draft ? { where: { draftId: draft.id }, include: { occurrences: { where: { active: true }, orderBy: { slot: 'asc' } } } }
+                    : { where: { id: '__none__' }, include: { occurrences: true } },
             },
             orderBy: { controlId: 'asc' },
         });
@@ -64,14 +79,15 @@ export class PlanningService {
             const activeScope = scope && scope.status === 'ACTIVE' ? scope : null;
             const di = mode === 'plan' ? c.annualPlanDraftItems[0] : undefined;
             const snap = (activeScope?.attributesSnapshot as Record<string, any> | null) ?? null;
-            const base: Record<string, any> = snap ?? controlSnapshot(c);
+            const annual = c.inventoryYears?.[0]?.definition as Record<string, any> | undefined;
+            const base: Record<string, any> = (mode === 'plan' && di ? annual : null) ?? snap ?? annual ?? controlSnapshot(c);
             const inScope = di ? di.inScope : !!activeScope;
-            const frequency = (di?.frequency ?? activeScope?.frequency ?? c.frequency) as string;
+            const frequency = (di?.frequency ?? activeScope?.frequency ?? annual?.frequency ?? c.frequency) as string;
             const referenceMonth = di?.referenceMonth ?? activeScope?.referenceMonth ?? null;
-            const selected = di?.selectedMonths?.length ? di.selectedMonths : activeScope?.selectedMonths?.length ? activeScope.selectedMonths : c.selectedMonths;
+            const selected = di?.selectedMonths?.length ? di.selectedMonths : activeScope?.selectedMonths?.length ? activeScope.selectedMonths : annual?.selectedMonths ?? c.selectedMonths;
             let months: number[];
             if (frequency === 'AD_HOC') {
-                const cd = di?.controlDate ?? activeScope?.controlDate ?? c.controlDate;
+                const cd = di?.controlDate ?? activeScope?.controlDate ?? annual?.controlDate ?? c.controlDate;
                 months = cd ? [new Date(cd).getMonth() + 1] : monthsFromLabels(selected).slice(0, 1);
             } else if (usesReferenceMonth(frequency)) months = monthsFromLabels(scopeMonthsFor(frequency as any, referenceMonth, selected));
             else months = [];
@@ -85,14 +101,16 @@ export class PlanningService {
             const startY = isoDay(di?.plannedStartDate ?? activeScope?.plannedStartDate ?? null);
             const endY = isoDay(di?.plannedEndDate ?? activeScope?.plannedEndDate ?? null);
             const item: PlanItemInput = {
-                controlId: c.id, code: activeScope?.code ?? c.controlId, name: (base.name as string) ?? c.name, active: inScope,
+                controlId: c.id, code: activeScope?.code ?? computePeriodCode(c.controlId, year), name: (base.name as string) ?? c.name,
+                description: activeScope?.snapshotDescription ?? annual?.description ?? c.description, active: inScope,
                 frequency, months,
-                gmyId: base.gmyId ?? null, directorateId: base.directorateId ?? null, orgUnitId: base.orgUnitId ?? null, areaCode: base.areaCode ?? null,
+                gmyId: base.directorateId && directors.has(base.directorateId) ? directors.get(base.directorateId)?.gmyId ?? null : base.gmyId ?? null, directorateId: base.directorateId ?? null, orgUnitId: base.orgUnitId ?? null, areaCode: base.areaCode ?? null,
                 subAreaCode: base.subAreaCode ?? null, kindCode: base.kindCode ?? null, nature: base.nature ?? null, methodCode: base.methodCode ?? null,
                 priorityCode: yearVal('priorityCode'), technicalDepth: yearVal('technicalDepth'), prepHours: yearVal('prepHours'), execHours: yearVal('execHours'),
                 evalHours: yearVal('evalHours'), secondReviewHours: yearVal('secondReviewHours'), secondReviewRequired: yearVal('secondReviewRequired'),
                 automation: base.automation ?? null, automationPotential: base.automationPotential ?? null, automationType: base.automationType ?? null,
                 automationDetail: base.automationDetail ?? null, optimizationGroupId: base.optimizationGroupId ?? null,
+                monthAssignments: (di?.monthAssignments ?? activeScope?.monthAssignments ?? []) as unknown as MonthAssignment[],
                 assigneeId: nn(di?.assigneeId ?? activeScope?.assigneeId ?? null), secondControllerId: nn(di?.secondControllerId ?? activeScope?.secondControllerId ?? null),
                 // Kontrol düzeyinde geçerlilik yok (2026-12); yalnız yıla özel planlanan başlangıç/bitiş.
                 validFrom: startY, validTo: endY,
@@ -100,9 +118,9 @@ export class PlanningService {
             };
             items.push(item);
             controlMeta[c.id] = {
-                controlCode: c.controlId, description: c.description, status: inScope ? 'ACTIVE' : 'PASSIVE', eligible: true,
+                controlCode: c.controlId, description: activeScope?.snapshotDescription ?? annual?.description ?? c.description, status: inScope ? 'ACTIVE' : 'PASSIVE', eligible: true,
                 hasScope: !!activeScope, scopeId: activeScope?.id ?? null, scopeCode: activeScope?.code ?? null, removedScope: scope?.status === 'REMOVED',
-                inDraft: !!di, referenceMonth, controlDate: di?.controlDate ?? activeScope?.controlDate ?? null,
+                inDraft: !!di, occurrences: di?.occurrences ?? [], retrospectiveReason: di?.retrospectiveReason ?? null, referenceMonth, controlDate: di?.controlDate ?? activeScope?.controlDate ?? null,
                 pendingAction: di ? (di.inScope === !!activeScope ? 'MODIFY' : di.inScope ? 'ADD' : 'REMOVE') : 'NONE',
                 versionBehind: !!activeScope && activeScope.controlVersion != null && c.version > activeScope.controlVersion,
                 version: c.version, plannedStartDate: startY, plannedEndDate: endY, planningNote: di?.planningNote ?? activeScope?.planningNote ?? null,
@@ -168,17 +186,15 @@ export class PlanningService {
 
     private async lookups(input: PlanningInput, res: PlanningResult) {
         const userIds = [...new Set(input.items.flatMap((i) => [i.assigneeId, i.secondControllerId]).filter(Boolean) as string[])];
-        const [dirs, gmys, units, users, risks] = await Promise.all([
-            this.prisma.directorate.findMany({ select: { id: true, name: true, code: true, gmyId: true, isActive: true }, orderBy: { name: 'asc' } }),
-            this.prisma.gmy.findMany({ select: { id: true, name: true, code: true, isActive: true }, orderBy: { name: 'asc' } }),
-            this.prisma.orgUnit.findMany({ select: { id: true, name: true, code: true, directorateId: true, isActive: true }, orderBy: { name: 'asc' } }),
+        const [organization, users, risks] = await Promise.all([
+            loadOrganization(this.prisma, input.year),
             userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, firstName: true, lastName: true, isActive: true, email: true } }) : [],
             this.prisma.risk.findMany({ where: { deletedAt: null }, select: { id: true, riskId: true, name: true, status: true, directorateId: true, dogalRiskSeviyesi: true } }),
         ]);
         const params: Record<string, { code: string; name: string; parentCode?: string | null; isActive?: boolean; value?: any }[]> = {};
         for (const g of Object.keys(res.PI.byGroup)) params[g] = res.PI.byGroup[g].filter(isCurrentPlanningParam).map((p) => ({ code: p.code, name: p.name, parentCode: p.parentCode, isActive: p.isActive, value: p.value }));
         return {
-            directorates: dirs, gmys, orgUnits: units, risks,
+            ...organization, risks,
             users: Object.fromEntries(users.map((u) => [u.id, { name: `${u.firstName} ${u.lastName}`.trim(), isActive: u.isActive, email: u.email }])),
             params, paramGroups: CURRENT_PARAM_GROUPS, frequencyLabels: FREQUENCY_LABELS, natureLabels: NATURE_LABELS, automationLabels: AUTOMATION_LABELS,
         };
@@ -233,9 +249,44 @@ export class PlanningService {
             monthlyWL: res.monthly.map((m) => m.wl),
         }));
         const pairs = results.slice(1).map((r, i) => this.compareTwo(results[i].res, r.res));
+        const tests = await this.prisma.controlTest.findMany({
+            where: { year: { in: ys }, deletedAt: null, status: { notIn: ['IPTAL', 'KAPSAM_DISI'] } },
+            select: {
+                year: true, controlId: true, status: true, findingStatus: true, referencedFindingId: true, actualHours: true,
+                findings: { select: { id: true } }, findingLinks: { select: { findingId: true } },
+            },
+        });
+        const operations = new Map<string, { planned: number; completed: number; withFindings: number; actualHours: number | null; findingIds: Set<string> }>();
+        for (const test of tests) {
+            const key = `${test.controlId}:${test.year}`;
+            const value = operations.get(key) ?? { planned: 0, completed: 0, withFindings: 0, actualHours: null, findingIds: new Set<string>() };
+            value.planned++;
+            if (test.status === 'TAMAMLANDI' || test.status === 'ONAYLANDI') value.completed++;
+            if (test.actualHours != null) value.actualHours = (value.actualHours ?? 0) + test.actualHours;
+            if (test.findingStatus === 'BULGUSU_VAR') value.withFindings++;
+            if (test.referencedFindingId) value.findingIds.add(test.referencedFindingId);
+            for (const finding of test.findings) value.findingIds.add(finding.id);
+            for (const finding of test.findingLinks) value.findingIds.add(finding.findingId);
+            operations.set(key, value);
+        }
+        const details = Object.fromEntries(results.map(({ year, res }) => [
+            year, Object.fromEntries(res.rowsAll.map(row => {
+                const item = row.item;
+                const actual = operations.get(`${item.controlId}:${year}`);
+                return [item.controlId, {
+                    name: item.name, description: item.description, frequency: item.frequency,
+                    assigneeId: item.assigneeId, secondControllerId: item.secondControllerId,
+                    directorateId: item.directorateId, orgUnitId: item.orgUnitId,
+                    executions: row.annual, estimatedHours: row.workload,
+                    riskCount: item.riskIds?.length ?? 0, regulationCount: item.regulationArticleIds?.length ?? 0,
+                    plannedTests: actual?.planned ?? 0, completedTests: actual?.completed ?? 0, actualHours: actual?.actualHours ?? null,
+                    resultsWithFindings: actual?.withFindings ?? 0, findings: actual?.findingIds.size ?? 0,
+                }];
+            })),
+        ]));
         const names: Record<string, { code: string; name: string }> = {};
         for (const { res } of results) for (const r of res.rowsAll) names[r.item.controlId] = { code: r.item.code, name: r.item.name };
-        return { years: ys, metrics, pairs, controls: names };
+        return { years: ys, metrics, pairs, controls: names, details };
     }
 
     // ─────────────────────────────── senaryo ve öneriler

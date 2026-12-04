@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { Suspense, useState, useEffect, useMemo, useCallback } from 'react';
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import api from '@/lib/api';
 import { classifyLoadError, type LoadError } from '@/lib/load-error';
 import {
@@ -208,8 +208,13 @@ const formatDate = (d: string | null | undefined) => {
 };
 
 export default function ControlDetailPage() {
+    return <Suspense><ControlDetails /></Suspense>;
+}
+
+function ControlDetails() {
     const params = useParams();
     const router = useRouter();
+    const planningYear = Number(useSearchParams().get('year')) || undefined;
     const { success, error: showError } = useToast();
     const { user } = useAuth();
     // Backend @Roles('SYSTEM_ADMIN','RISK_CONTROL_MANAGER') ile aynı küme — düğme yalnız izinli kullanıcıya görünür.
@@ -234,7 +239,7 @@ export default function ControlDetailPage() {
         if (!silent) setLoading(true);
         try {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const data = await api.getControl(params.id as string) as any;
+            const data = await api.getControl(params.id as string, planningYear) as any;
             if (data) {
                 setControl({
                     id: String(data.id),
@@ -344,7 +349,7 @@ export default function ControlDetailPage() {
         } finally {
             if (!silent) setLoading(false);
         }
-    }, [params.id, showError]);
+    }, [params.id, planningYear, showError]);
 
     useEffect(() => {
         fetchControlData();
@@ -438,7 +443,7 @@ export default function ControlDetailPage() {
                 }
                 actions={control.deletedAt ? undefined :
                     <>
-                        <Button variant="outline" size="sm" onClick={() => router.push(`/controls/${params.id}/edit`)}
+                        <Button variant="outline" size="sm" onClick={() => router.push(`/controls/${params.id}/edit${planningYear ? `?year=${planningYear}` : ''}`)}
                             icon={<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>}
                         >
                             Düzenle

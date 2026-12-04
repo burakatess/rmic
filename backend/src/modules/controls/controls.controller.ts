@@ -8,7 +8,7 @@ import { CreateAttachmentDto, UpdateAttachmentDto } from '../../common/dto/attac
 import { AccessScopeService, actionWhere, controlTestWhere, findingFullWhere, riskWhere } from '../../common/services/access-scope.service';
 import type { AccessActor, AccessContext } from '../../common/services/access-scope.service';
 import type { RelatedScopes } from './controls.service';
-import { CompleteControlTestDto, CopyControlDto, CreateControlDto, CreateControlTestDto, PassivateControlDto, UpdateControlDto, SaveTestDraftDto, SetFindingLinksDto } from './dto';
+import { CompleteControlTestDto, ControlInventoryQueryDto, UpdateAnnualControlMappingDto, CopyControlDto, CreateControlDto, CreateControlTestDto, PassivateControlDto, UpdateControlDto, SaveTestDraftDto, SetFindingLinksDto } from './dto';
 import { MapControlRiskDto, RequiredReasonDto } from '../../common/dto/misc-bodies.dto';
 
 @ApiTags('Controls')
@@ -193,8 +193,8 @@ export class ControlsController {
     }
 
     @Get(':id')
-    async findOne(@Param('id') id: string, @CurrentUser() user: AccessActor) {
-        return this.controlsService.findOne(id, this.related(await this.poolContext(user)));
+    async findOne(@Param('id') id: string, @Query() query: ControlInventoryQueryDto, @CurrentUser() user: AccessActor) {
+        return this.controlsService.findOne(id, this.related(await this.poolContext(user)), query.planningYear);
     }
 
     @Post()
@@ -223,6 +223,13 @@ export class ControlsController {
 
     // Kalıcı silme endpoint'i kaldırıldı — Control ana envanterdir, yerine
     // PATCH :id/passivate kullanılır (bkz. plan "KONTROL ENVANTERİ").
+
+    @Put(':id/annual-mappings')
+    @Roles('SYSTEM_ADMIN', 'RISK_CONTROL_MANAGER')
+    @RequirePermissions('control:*')
+    async updateAnnualMapping(@Param('id') id: string, @Body() body: UpdateAnnualControlMappingDto, @CurrentUser() user: AccessActor) {
+        return this.controlsService.updateAnnualMapping(id, body, user.id, this.related(await this.poolContext(user)));
+    }
 
     @Post(':id/map-risk')
     @Roles('SYSTEM_ADMIN', 'RISK_CONTROL_MANAGER', 'AUDITOR')

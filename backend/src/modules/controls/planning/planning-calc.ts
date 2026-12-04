@@ -1,3 +1,4 @@
+import { monthAssignment, type MonthAssignment } from '../month-assignment';
 /**
  * BTİK yıllık planlama hesap motoru — TEK KAYNAK.
  *
@@ -60,6 +61,7 @@ export interface PlanItemInput {
     controlId: string; // kalıcı kimlik (Control.id)
     code: string; // görünen kod (BTK-XXXX / dönem kodu)
     name: string;
+    description?: string;
     active: boolean; // yıl kapsamında ve aktif mi
     frequency: string; // ControlFrequency değeri = SIKLIK kodu
     months: number[]; // 1-12 planlanan uygulama ayları (dönemsel/arızi)
@@ -85,6 +87,7 @@ export interface PlanItemInput {
     optimizationGroupId?: string | null;
     assigneeId?: string | null;
     secondControllerId?: string | null;
+    monthAssignments?: MonthAssignment[];
     validFrom?: string | null; // YYYY-MM-DD
     validTo?: string | null;
     riskIds?: string[];
@@ -462,6 +465,35 @@ export function compute(input: PlanningInput): PlanningResult {
     let unassignedWL = 0;
     const unassigned: PlanningResult['unassigned'] = [];
     for (const r of rows) {
+        if (r.item.monthAssignments?.length) {
+            const countedFirst = new Set<string>();
+            const countedSecond = new Set<string>();
+            let missingFirst = 0;
+            let missingSecond = 0;
+            for (let index = 0; index < 12; index++) {
+                const assignment = monthAssignment(r.item, index + 1);
+                const first = assignment.assigneeId ? staffMap[assignment.assigneeId] : undefined;
+                const second = assignment.secondControllerId ? staffMap[assignment.secondControllerId] : undefined;
+                const firstHours = r.monthlyFirst[index];
+                const secondHours = r.monthlySecond[index];
+                if (first) {
+                    first.firstWL += firstHours;
+                    first.monthly[index] += firstHours;
+                    first.monthlyFirst[index] += firstHours;
+                    if (r.counts[index] && !countedFirst.has(first.userId)) { first.count1++; countedFirst.add(first.userId); }
+                } else missingFirst += firstHours;
+                if (second) {
+                    second.secondWL += secondHours;
+                    second.monthly[index] += secondHours;
+                    second.monthlySecond[index] += secondHours;
+                    if (secondHours && !countedSecond.has(second.userId)) { second.count2++; countedSecond.add(second.userId); }
+                } else missingSecond += secondHours;
+            }
+            unassignedWL += missingFirst + missingSecond;
+            if (missingFirst) unassigned.push({ controlId: r.item.controlId, role: '1. kontrolcü', wl: missingFirst });
+            if (missingSecond) unassigned.push({ controlId: r.item.controlId, role: '2. kontrolcü', wl: missingSecond });
+            continue;
+        }
         const a = r.item.assigneeId ? staffMap[r.item.assigneeId] : undefined;
         const b = r.item.secondControllerId ? staffMap[r.item.secondControllerId] : undefined;
         if (a) { a.firstWL += r.firstWL; a.monthly = addArr(a.monthly, r.monthlyFirst); a.monthlyFirst = addArr(a.monthlyFirst, r.monthlyFirst); a.count1++; }

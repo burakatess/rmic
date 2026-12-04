@@ -4,7 +4,7 @@ import { AnnualPlanService } from './annual-plan.service';
 import { JwtAuthGuard, RolesGuard } from '../../common/guards';
 import { CurrentUser, Roles, RequirePermissions } from '../../common/decorators';
 import {
-    AnnualPlanWorkspaceQueryDto, AnnualPlanScopeMatrixQueryDto, ApplyPlanDto, BulkDraftActionDto, CopyFromYearDto, EligibleControllersQueryDto, SaveDraftItemsDto,
+    AnnualPlanWorkspaceQueryDto, AnnualPlanScopeMatrixQueryDto, ApplyPlanDto, PlanPreviewDto, BulkDraftActionDto, CopyFromYearDto, EligibleControllersQueryDto, SaveDraftItemsDto,
     AnnualPlanTransitionDto, AnnualPlanDecisionDto,
 } from './dto/annual-plan.dto';
 
@@ -127,8 +127,9 @@ export class AnnualPlanController {
         @Param('year', ParseIntPipe) year: number,
         @CurrentUser('id') userId: string,
         @CurrentUser('permissions') permissions: string[],
+        @Body() dto: PlanPreviewDto,
     ) {
-        return this.service.previewApply(year, userId, permissions || []);
+        return this.service.previewApply(year, userId, permissions || [], dto?.controlIds);
     }
 
     /** Taslak → İncelemede (onaya sunmadan önce gözden geçirme; plan düzenlemeye kapanır). */

@@ -154,9 +154,9 @@ describe('E2E — uçtan uca bulgu akışı düzeltmeleri', () => {
     it('kontrol oluşturma: ad koddan ayrı kaydedilir, direktörlük adı FK\'den türetilir', async () => {
         const dir = await prisma.directorate.create({ data: { name: 'E2E Bilgi Güvenliği', code: 'E2EBG' } });
         const c = (await http().post('/controls').set(as('admin')).send({
-            controlId: 'BTK.9901', name: 'Ayrıcalıklı Hesap Gözden Geçirmesi', description: 'Tanım', frequency: 'QUARTERLY', directorateId: dir.id,
+            controlId: 'BTK-9901', name: 'Ayrıcalıklı Hesap Gözden Geçirmesi', description: 'Tanım', frequency: 'QUARTERLY', directorateId: dir.id,
         }).expect(201)).body;
-        expect(c).toMatchObject({ controlId: 'BTK.9901', name: 'Ayrıcalıklı Hesap Gözden Geçirmesi', directorate: 'E2E Bilgi Güvenliği' });
+        expect(c).toMatchObject({ controlId: 'BTK-9901', name: 'Ayrıcalıklı Hesap Gözden Geçirmesi', directorate: 'E2E Bilgi Güvenliği' });
     });
     it('yeni aksiyon gerekli: eski aksiyon kapanır, yeni aksiyon kapanınca bulgu kapanışa hazır olur; geri alma eski aksiyonu açar', async () => {
         const { fId, aId, fuId } = await findingWithApprovedAction(20);

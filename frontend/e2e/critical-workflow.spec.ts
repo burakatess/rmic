@@ -14,7 +14,7 @@ async function login(page: import('@playwright/test').Page, email = EMAIL) {
         return;
     }
     await page.getByPlaceholder('ornek@sirket.com').fill(email);
-    await page.getByPlaceholder('••••••••').fill(PASSWORD);
+    await page.getByLabel('Şifre').fill(PASSWORD);
     await page.getByRole('button', { name: 'Giriş Yap' }).click();
     await expect.poll(() => page.evaluate(() => Boolean(localStorage.getItem('accessToken'))).catch(() => false), { timeout: 30_000 }).toBe(true);
     tokenCache.set(email, (await page.evaluate(() => localStorage.getItem('accessToken')))!);
@@ -172,9 +172,9 @@ test('yeni kontrol formu zorunlu alanları doğrular ve Unicode içerikle kayıt
     await login(page);
     await page.goto('/controls/new');
     await page.getByRole('button', { name: 'Kaydet', exact: true }).click();
-    await expect(page.getByText('Kontrol Kodu zorunludur.')).toBeVisible();
+    await expect(page.getByText('Lütfen kontrol tanımını yazın.')).toBeVisible();
 
-    await page.getByPlaceholder('BTK.0001').fill('BTK.9090');
+    await page.getByLabel('Kontrol adı').fill('Unicode kontrolü');
     await page.getByPlaceholder('Kontrolün kapsamı ve amacını detaylandırın...').fill('İş sürekliliği, erişim ve bütünlük kontrolü — ğüşöçıİ');
     await page.getByPlaceholder('Kontrolün dayandığı mevzuat maddesi, madde numarası ve yönetmelik adları...').fill('CBDDO Bilgi ve İletişim Güvenliği Rehberi');
     await page.getByPlaceholder(/1\. Test kanıtını/).fill('1. Kanıtı doğrula\n2. Sonucu kaydet');
@@ -182,8 +182,8 @@ test('yeni kontrol formu zorunlu alanları doğrular ve Unicode içerikle kayıt
     await page.getByPlaceholder('Planlama veya icraya yönelik ek notlar...').fill('Türkçe karakterli otomasyon kaydı.');
     await page.getByRole('button', { name: 'Kaydet', exact: true }).click();
 
-    await expect(page).toHaveURL(/\/controls$/);
-    await expect(page.getByRole('row').filter({ hasText: 'BTK.9090' })).toHaveCount(1);
+    await expect(page).toHaveURL(/\/controls\?year=\d{4}$/);
+    await expect(page.getByRole('row').filter({ hasText: 'İş sürekliliği, erişim ve bütünlük kontrolü' })).toHaveText(/BTK-\d{4,}/);
 });
 
 test('aksiyon listeleri sorumlu kullanıcı ve gecikme filtresine göre ayrılır', async ({ page }) => {

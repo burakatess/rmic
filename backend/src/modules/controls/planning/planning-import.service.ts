@@ -1,13 +1,15 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma';
-import { generateControlCode } from '../control-code.util';
+import { CONTROL_CODE_FORMAT_MESSAGE, generateControlCode, isControlCode, reserveControlCode } from '../control-code.util';
 import { computeMonthGroup, monthNumbersToLabels, usesReferenceMonth, TURKISH_MONTH_INDEX } from '../control-period.util';
+import { computePeriodCode } from '../period-code.util';
 import { AnnualPlanService } from '../annual-plan.service';
 import { isCurrentPlanningParam, CONTROL_CODE_FIELDS, CURRENT_FIELDS, FIELDS, FREQUENCY_LABELS, LINK_COLUMNS, INVENTORY_IMPORT_OPS, IMPORT_OPS, ImportOp, NATURE_LABELS, CURRENT_PARAM_GROUPS, TEMPLATE_VERSION } from './planning-meta';
+import { loadOrganization } from './planning-organization';
 import { PlanningParamService } from './planning-param.service';
 import { PlanningService } from './planning.service';
-import { versionSnapshot, VERSIONED_CONTROL_FIELDS } from './planning-snapshot';
+import { inventoryDefinition, SNAPSHOT_CONTROL_INCLUDE, versionSnapshot } from './planning-snapshot';
 import { ImportRowsDto, SaveScenarioDto } from './dto/planning.dto';
 
 export type Level = 'Kritik' | 'Uyarı' | 'Bilgi';
@@ -15,6 +17,7 @@ export interface Issue { level: Level; field: string; msg: string }
 export type Action = 'add' | 'update' | 'nochange' | 'deactivate' | 'activate' | 'include' | 'exclude' | 'error';
 export interface RowResult {
     rowNo: number; op: string; action: Action; controlCode: string | null; controlId: string | null; issues: Issue[];
+    extendsToYear?: boolean;
     changes: { field: string; label: string; old: unknown; new: unknown }[];
     data?: Record<string, unknown>; // yazılacak alanlar (yalnız sunucu içinde)
 }
@@ -30,7 +33,7 @@ const CHANGE_LABEL: Record<string, string> = {
     assigneeId: 'Birinci Kontrolcü', secondControllerId: 'İkinci Kontrolcü', plannedStartDate: 'Planlanan başlangıç', plannedEndDate: 'Planlanan bitiş',
 };
 
-const INVENTORY_KEYS = ['op', 'controlCode', 'description', 'gmy', 'directorate', 'orgUnit', 'areaCode', 'subAreaCode', 'kindCode', 'nature', 'methodCode',
+const INVENTORY_KEYS = ['op', 'controlCode', 'name', 'description', 'gmy', 'directorate', 'orgUnit', 'areaCode', 'subAreaCode', 'kindCode', 'nature', 'methodCode',
     'frequency', 'priorityCode', 'technicalDepth', 'prepHours', 'execHours', 'evalHours', 'secondReviewHours', 'mehaz',
     'secondReviewRequired', 'months', 'planningNote', 'testSteps', 'contactPerson', 'notes'];
 const PLAN_KEYS = ['op', 'controlCode', 'frequency', 'months', 'priorityCode', 'technicalDepth', 'prepHours', 'execHours', 'evalHours', 'secondReviewHours',
@@ -77,7 +80,7 @@ export class PlanningImportService {
         const ctx = await this.loadContext(year);
         const rows = dto.kind === 'CONTROL_INVENTORY' ? this.analyzeInventory(dto.rows, ctx) : this.analyzePlan(dto.rows, ctx);
         const linkRows = dto.kind === 'CONTROL_INVENTORY' ? this.analyzeLinks(dto.links ?? [], rows, ctx) : [];
-        const previousJob = await this.prisma.planningImportJob.findFirst({ where: { fileHash: dto.fileHash, status: 'APPLIED' }, orderBy: { createdAt: 'desc' }, select: { id: true, createdAt: true } });
+        const previousJob = await this.prisma.planningImportJob.findFirst({ where: { fileHash: dto.fileHash, kind: dto.kind, year, status: 'APPLIED' }, orderBy: { createdAt: 'desc' }, select: { id: true, createdAt: true } });
         const summary = this.summarize(rows, linkRows);
         const mode = dto.mode ?? 'all';
         const blocked = mode === 'all' && (rows.some((r) => r.action === 'error') || linkRows.some((l) => l.error));
@@ -180,21 +183,28 @@ export class PlanningImportService {
     // ─────────────────────────────── bağlam ve ayrıştırıcılar
 
     private async loadContext(year: number) {
-        const [paramSet, dirs, gmys, units, controls, users, team, regs, risks] = await Promise.all([
+        const [paramSet, organization, controls, users, team, regs, risks] = await Promise.all([
             this.params.getParams(year),
-            this.prisma.directorate.findMany({ select: { id: true, name: true, code: true, gmyId: true, isActive: true, gmyUnit: { select: { name: true } } } }),
-            this.prisma.gmy.findMany({ select: { id: true, name: true, code: true } }),
-            this.prisma.orgUnit.findMany({ select: { id: true, name: true, code: true, directorateId: true, isActive: true } }),
-            this.prisma.control.findMany({ where: { deletedAt: null }, include: { yearScopes: { where: { year }, select: { id: true, status: true } }, regulations: { select: { articleId: true } }, risks: { select: { riskId: true } } } }),
+            loadOrganization(this.prisma, year),
+            this.prisma.control.findMany({ where: { deletedAt: null }, include: { inventoryYears: { where: { year }, select: { definition: true } }, yearScopes: { where: { year }, select: { id: true, status: true } }, ...SNAPSHOT_CONTROL_INCLUDE } }),
             this.prisma.user.findMany({ where: { deletedAt: null }, select: { id: true, email: true, firstName: true, lastName: true, isActive: true } }),
             this.prisma.planningTeamMember.findMany({ where: { year }, select: { userId: true, isActive: true } }),
             this.prisma.regulationArticle.findMany({ select: { id: true, articleCode: true, regulation: { select: { code: true, name: true } } } }),
             this.prisma.risk.findMany({ where: { deletedAt: null }, select: { id: true, riskId: true } }),
         ]);
+        for (const control of controls) {
+            const definition = control.inventoryYears[0]?.definition as Record<string, any> | undefined;
+            if (!definition) continue;
+            Object.assign(control, definition);
+            control.regulations = (definition.regulationArticleIds ?? []).map((articleId: string) => ({ articleId }));
+            control.risks = (definition.riskIds ?? []).map((riskId: string) => ({ riskId }));
+        }
         const byGroup: Record<string, any[]> = {};
         for (const p of paramSet.params as any[]) (byGroup[p.group] = byGroup[p.group] || []).push(p);
         const draft = await this.prisma.annualPlanDraft.findUnique({ where: { year }, include: { items: true } });
-        return { year, byGroup, dirs, gmys, units, controls, users, team: new Set(team.filter((t) => t.isActive).map((t) => t.userId)), regs, risks, draft,
+        const gmyById = new Map(organization.gmys.map(row => [row.id, row]));
+        const dirs = organization.directorates.map(dir => ({ ...dir, gmyUnit: dir.gmyId ? gmyById.get(dir.gmyId) : null }));
+        return { year, byGroup, dirs, gmys: organization.gmys, units: organization.orgUnits, controls, users, team: new Set(team.filter((t) => t.isActive).map((t) => t.userId)), regs, risks, draft,
             controlByCode: new Map(controls.map((c) => [norm(c.controlId), c])) };
     }
 
@@ -410,9 +420,13 @@ export class PlanningImportService {
             const issues: Issue[] = [];
             const op = this.parseOp(raw, issues);
             const code = this.cell(raw, 'controlCode');
-            const existing = op === 'EKLE' ? null : ctx.controlByCode.get(norm(code));
+            const existing = code ? ctx.controlByCode.get(norm(code)) : null;
             const data = this.parseFields(raw, INVENTORY_KEYS, ctx, issues, false, existing);
             const res: RowResult = { rowNo, op: op ?? this.cell(raw, 'op'), action: 'error', controlCode: code || null, controlId: null, issues, changes: [] };
+            if (code && !isControlCode(code)) {
+                issues.push({ level: 'Kritik', field: 'controlCode', msg: CONTROL_CODE_FORMAT_MESSAGE });
+                return res;
+            }
             if (!op) return res;
             if (op === 'PASİF ET' || op === 'AKTİF ET') {
                 issues.push({ level: 'Kritik', field: 'op', msg: 'Envanter için EKLE veya GÜNCELLE seçin. Kontrol kapsamı Yıllık Plan ekranından yönetilir.' });
@@ -432,8 +446,14 @@ export class PlanningImportService {
                 if (seenCodes.has(k)) issues.push({ level: 'Kritik', field: 'controlCode', msg: `Kontrol kodu dosyada tekrar ediyor (satır ${seenCodes.get(k)})` });
                 else seenCodes.set(k, rowNo);
             }
-            if (op === 'EKLE') {
-                if (code) issues.push({ level: 'Kritik', field: 'controlCode', msg: 'EKLE satırında kontrol kodu boş bırakılmalıdır (sistem üretir)' });
+            if (op === 'EKLE' && existing) {
+                if (existing.inventoryYears.length) {
+                    issues.push({ level: 'Kritik', field: 'controlCode', msg: 'Bu kontrol seçili yılın envanterinde zaten var. GÜNCELLE kullanın.' });
+                    return res;
+                }
+                res.extendsToYear = true;
+            }
+            if (op === 'EKLE' && !existing) {
                 for (const k of ['description', 'directorateId', 'frequency', 'areaCode', 'kindCode']) {
                     if (data[k] === undefined && !issues.some((x) => x.field === (k === 'directorateId' ? 'directorate' : k))) {
                         issues.push({ level: 'Kritik', field: k, msg: `${LABEL[k === 'directorateId' ? 'directorate' : k]} zorunludur` });
@@ -457,7 +477,7 @@ export class PlanningImportService {
             res.controlId = existing.id; res.controlCode = existing.controlId;
             if (issues.some((x) => x.level === 'Kritik')) return res;
             res.changes = this.diff(existing, data, ctx);
-            res.action = res.changes.length ? 'update' : 'nochange';
+            res.action = res.changes.length || res.extendsToYear ? 'update' : 'nochange';
             res.data = data;
             return res;
         });
@@ -477,12 +497,22 @@ export class PlanningImportService {
             const res: RowResult = { rowNo, op: op ?? this.cell(raw, 'op'), action: 'error', controlCode: code || null, controlId: null, issues, changes: [] };
             if (!op) return res;
             if (!code) { issues.push({ level: 'Kritik', field: 'controlCode', msg: 'Kontrol kodu zorunludur (yıllık plan yalnız envanterdeki kontrollerle çalışır)' }); return res; }
-            const k = norm(code);
+            const match = /^(\d{4})-(BTK-\d{4,})$/.exec(code);
+            if (match && Number(match[1]) !== ctx.year) {
+                issues.push({ level: 'Kritik', field: 'controlCode', msg: `Planlama kodu ${ctx.year} yılına ait olmalıdır.` });
+                return res;
+            }
+            const baseCode = match?.[2] ?? code;
+            if (!isControlCode(baseCode)) {
+                issues.push({ level: 'Kritik', field: 'controlCode', msg: 'Geçersiz planlama kodu.' });
+                return res;
+            }
+            const k = norm(baseCode);
             if (seen.has(k)) { issues.push({ level: 'Kritik', field: 'controlCode', msg: `Kontrol dosyada tekrar ediyor (satır ${seen.get(k)})` }); return res; }
             seen.set(k, rowNo);
             const c = ctx.controlByCode.get(k);
             if (!c) { issues.push({ level: 'Kritik', field: 'controlCode', msg: `Kontrol bulunamadı: ${code}` }); return res; }
-            res.controlId = c.id; res.controlCode = c.controlId;
+            res.controlId = c.id; res.controlCode = computePeriodCode(c.controlId, ctx.year);
             const inScopeNow = (draftByControl.get(c.id) as any)?.inScope ?? c.yearScopes.some((s: any) => s.status === 'ACTIVE');
             const include = op !== 'PASİF ET';
             const freq = data.frequency ?? (draftByControl.get(c.id) as any)?.frequency ?? c.frequency;
@@ -555,47 +585,74 @@ export class PlanningImportService {
         let created = 0, updated = 0, statusChanged = 0, planItems = 0, linksAdded = 0;
         const source = `Import ${dto.fileName}`;
         if (dto.kind === 'CONTROL_INVENTORY') {
+            if ((await this.params.lockState(year, tx)).yearStatus === 'ARCHIVED') {
+                throw new BadRequestException('Arşivlenmiş yılın kontrol envanteri düzenlenemez.');
+            }
             for (const r of rows) {
                 if (r.action === 'error' || r.action === 'nochange' || !r.data) continue;
                 const data = { ...r.data } as Record<string, any>;
                 if (r.action === 'add') {
-                    const controlId = await generateControlCode(tx);
+                    const controlId = r.controlCode ?? await generateControlCode(tx);
+                    if (r.controlCode) {
+                        const alias = await tx.codeAlias.findUnique({
+                            where: { entityType_oldCode: { entityType: 'CONTROL', oldCode: controlId } }, select: { id: true },
+                        });
+                        if (alias) throw new BadRequestException(`${controlId} geçmişte kullanılmış bir kontrol kodudur.`);
+                        await reserveControlCode(tx, controlId);
+                    }
                     const c = await tx.control.create({
                         data: {
-                            ...data, controlId, name: data.description?.slice(0, 500) || controlId, description: data.description, type: 'BT', nature: data.nature || 'PREVENTIVE',
+                            ...data, controlId, name: data.name || data.description?.slice(0, 500) || controlId, description: data.description, type: 'BT', nature: data.nature || 'PREVENTIVE',
                             automation: 'MANUAL', frequency: data.frequency, selectedMonths: data.selectedMonths ?? [],
                             ownerId: userId, directorate: (await tx.directorate.findUnique({ where: { id: data.directorateId }, select: { name: true } }))?.name ?? null,
                         } as any,
+                    });
+                    const snapshot = await tx.control.findUniqueOrThrow({ where: { id: c.id }, include: SNAPSHOT_CONTROL_INCLUDE });
+                    await tx.controlInventoryYear.create({
+                        data: { controlId: c.id, year, definition: inventoryDefinition(snapshot) as Prisma.InputJsonObject },
                     });
                     await tx.controlVersion.create({ data: { controlId: c.id, version: 1, snapshot: versionSnapshot(c) as any, changeNote: source, changedKeys: [], createdById: userId } });
                     await tx.auditLog.create({ data: { userId, action: 'CREATE', entityType: 'Control', entityId: c.id, newValue: { ...c, source } as any } });
                     idsByRow[r.rowNo] = c.id; codesByRow[r.rowNo] = c.controlId; created++;
                 } else {
-                    const old = await tx.control.findUniqueOrThrow({ where: { id: r.controlId! } });
-                    if (r.action === 'update' && data.directorateId) data.directorate = (await tx.directorate.findUnique({ where: { id: data.directorateId }, select: { name: true } }))?.name ?? null;
-                    const changedKeys = (VERSIONED_CONTROL_FIELDS as readonly string[]).filter((f) => data[f] !== undefined && JSON.stringify(data[f] instanceof Date ? data[f].toISOString() : data[f]) !== JSON.stringify((old as any)[f] instanceof Date ? (old as any)[f].toISOString() : (old as any)[f]));
-                    const bump = changedKeys.length > 0;
-                    const c = await tx.control.update({ where: { id: old.id }, data: { ...data, ...(bump ? { version: { increment: 1 } } : {}) } as any });
-                    if (bump) await tx.controlVersion.create({ data: { controlId: c.id, version: c.version, snapshot: versionSnapshot(c) as any, changeNote: source, changedKeys, createdById: userId } });
-                    const action = r.action === 'deactivate' ? 'PASSIVATE' : r.action === 'activate' ? 'ACTIVATE' : 'UPDATE';
-                    await tx.auditLog.create({ data: { userId, action, entityType: 'Control', entityId: c.id, oldValue: old as any, newValue: { ...c, source } as any } });
-                    idsByRow[r.rowNo] = c.id; codesByRow[r.rowNo] = c.controlId;
-                    if (r.action === 'update') updated++; else statusChanged++;
+                    const old = await tx.control.findUniqueOrThrow({ where: { id: r.controlId! }, include: SNAPSHOT_CONTROL_INCLUDE });
+                    const where = { controlId_year: { controlId: old.id, year } };
+                    const annual = await tx.controlInventoryYear.findUnique({ where });
+                    if (r.extendsToYear && annual) throw new BadRequestException(`${old.controlId} seçili yıla zaten eklenmiş.`);
+                    const before = (annual?.definition ?? inventoryDefinition(old)) as Prisma.InputJsonObject;
+                    const update = { ...before, ...data } as Prisma.InputJsonObject;
+                    const record = await tx.controlInventoryYear.upsert({ where, create: { controlId: old.id, year, definition: update }, update: { definition: update } });
+                    await tx.auditLog.create({
+                        data: { userId, action: annual ? 'UPDATE' : 'CREATE', entityType: 'ControlInventoryYear', entityId: record.id,
+                            oldValue: before, newValue: { year, controlId: old.id, definition: update, source } },
+                    });
+                    idsByRow[r.rowNo] = old.id; codesByRow[r.rowNo] = old.controlId; updated++;
                 }
             }
             for (const l of links) {
                 if (l.error || l.exists) continue;
                 const controlId = l.controlId ?? (l.rowRef ? idsByRow[l.rowRef] : null);
                 if (!controlId) { if (mode === 'all') throw new BadRequestException(`Eşleştirme satırı ${l.rowNo}: kontrol yazılmadı`); continue; }
-                if (l.kind === 'Mevzuat') {
-                    const r = await tx.controlRegulation.createMany({ data: [{ controlId, articleId: l.targetId }], skipDuplicates: true });
-                    if (r.count) await tx.auditLog.create({ data: { userId, action: 'CONTROL_REGULATION_LINK', entityType: 'Control', entityId: controlId, newValue: { articleId: l.targetId, source } } });
-                    linksAdded += r.count;
-                } else {
-                    const r = await tx.controlRiskMapping.createMany({ data: [{ controlId, riskId: l.targetId, mappingType: l.mappingType }], skipDuplicates: true });
-                    if (r.count) await tx.auditLog.create({ data: { userId, action: 'MAP_RISK', entityType: 'ControlRiskMapping', entityId: controlId, newValue: { controlId, riskId: l.targetId, source } } });
-                    linksAdded += r.count;
-                }
+                const where = { controlId_year: { controlId, year } };
+                const annual = await tx.controlInventoryYear.findUnique({ where });
+                const master = annual ? null : await tx.control.findUniqueOrThrow({ where: { id: controlId }, include: SNAPSHOT_CONTROL_INCLUDE });
+                const definition = (annual?.definition ?? inventoryDefinition(master!)) as Prisma.JsonObject;
+                const key = l.kind === 'Mevzuat' ? 'regulationArticleIds' : 'riskIds';
+                const liveIds = Array.isArray(definition[key]) ? definition[key] : [];
+                if (liveIds.includes(l.targetId)) continue;
+                const update = {
+                    ...definition, [key]: [...liveIds, l.targetId],
+                    ...(l.kind === 'Risk' && {
+                        riskMappings: [...(Array.isArray(definition.riskMappings) ? definition.riskMappings : []),
+                            { riskId: l.targetId, mappingType: l.mappingType }],
+                    }),
+                } as Prisma.InputJsonObject;
+                const record = await tx.controlInventoryYear.upsert({ where, create: { controlId, year, definition: update }, update: { definition: update } });
+                await tx.auditLog.create({
+                    data: { userId, action: l.kind === 'Mevzuat' ? 'CONTROL_REGULATION_LINK' : 'MAP_RISK',
+                        entityType: 'ControlInventoryYear', entityId: record.id, newValue: { year, controlId, targetId: l.targetId, source } },
+                });
+                linksAdded++;
             }
         } else {
             await this.params.ensureYear(year, userId, tx);
@@ -635,36 +692,63 @@ export class PlanningImportService {
     }
 
     /** Envanter dışa aktarımı ve şablon için kontrol verisi (Excel'i tarayıcı üretir; formül enjeksiyonu orada kaçışlanır). */
-    async inventoryExport() {
+    async inventoryExport(year?: number) {
         const controls = await this.prisma.control.findMany({
-            where: { deletedAt: null }, orderBy: { controlId: 'asc' },
-            include: { directorateRel: { select: { name: true, gmyUnit: { select: { name: true } } } }, orgUnit: { select: { name: true } },
+            where: { deletedAt: null, ...(year !== undefined && { inventoryYears: { some: { year } } }) }, orderBy: { controlId: 'asc' },
+            include: { ...(year !== undefined && { inventoryYears: { where: { year }, select: { definition: true } } }), directorateRel: { select: { name: true, gmyUnit: { select: { name: true } } } }, orgUnit: { select: { name: true } },
                 risks: { where: { risk: { deletedAt: null } }, select: { mappingType: true, risk: { select: { riskId: true } } } }, regulations: { select: { article: { select: { articleCode: true, regulation: { select: { code: true } } } } } } },
         });
+        const definitions = new Map(controls.map(c => [c.id, (c.inventoryYears?.[0]?.definition ?? null) as any]));
+        const specs = [...definitions.values()].filter(Boolean);
+        const [riskRows, regulationRows, dirs, units] = await Promise.all([
+            this.prisma.risk.findMany({ where: { id: { in: specs.flatMap(d => d.riskIds ?? []) }, deletedAt: null }, select: { id: true, riskId: true } }),
+            this.prisma.regulationArticle.findMany({ where: { id: { in: specs.flatMap(d => d.regulationArticleIds ?? []) } }, select: { id: true, articleCode: true, regulation: { select: { code: true } } } }),
+            this.prisma.directorate.findMany({ where: { id: { in: specs.flatMap(d => d.directorateId ? [d.directorateId] : []) } }, select: { id: true, name: true, gmyUnit: { select: { name: true } } } }),
+            this.prisma.orgUnit.findMany({ where: { id: { in: specs.flatMap(d => d.orgUnitId ? [d.orgUnitId] : []) } }, select: { id: true, name: true } }),
+        ]);
+        const riskById = new Map(riskRows.map(row => [row.id, row.riskId]));
+        const regulationById = new Map(regulationRows.map(row => [row.id, row]));
+        const dirById = new Map(dirs.map(row => [row.id, row]));
+        const unitById = new Map(units.map(row => [row.id, row]));
+        for (const control of controls) {
+            const definition = definitions.get(control.id);
+            if (!definition) continue;
+            Object.assign(control, definition, {
+                directorateRel: dirById.get(definition.directorateId) ?? null,
+                orgUnit: unitById.get(definition.orgUnitId) ?? null,
+            });
+        }
         const contactIds = [...new Set(controls.flatMap(control => control.contactPersonId ? [control.contactPersonId] : []))];
         const contacts = new Map((await this.prisma.user.findMany({
             where: { id: { in: contactIds }, deletedAt: null }, select: { id: true, email: true },
         })).map(user => [user.id, user.email]));
         return controls.map((c) => ({
-            id: c.id, controlCode: c.controlId, description: c.description, gmy: c.directorateRel?.gmyUnit?.name ?? c.gmy ?? '', directorate: c.directorateRel?.name ?? c.directorate ?? '',
+            id: c.id, controlCode: c.controlId, name: c.name, description: c.description, gmy: c.directorateRel?.gmyUnit?.name ?? c.gmy ?? '', directorate: c.directorateRel?.name ?? c.directorate ?? '',
             orgUnit: c.orgUnit?.name ?? '', areaCode: c.areaCode, subAreaCode: c.subAreaCode, kindCode: c.kindCode, nature: c.nature, methodCode: c.methodCode,
             frequency: c.frequency, priorityCode: c.priorityCode, technicalDepth: c.technicalDepth, prepHours: c.prepHours, execHours: c.execHours, evalHours: c.evalHours,
             secondReviewHours: c.secondReviewHours, secondReviewRequired: c.secondReviewRequired, months: c.selectedMonths,
             mehaz: c.mehaz,
             planningNote: c.planningNote, version: c.version, testSteps: c.testSteps, notes: c.notes, contactPerson: c.contactPersonId ? contacts.get(c.contactPersonId) ?? '' : '',
-            risks: c.risks.map(r => ({ code: r.risk.riskId, mappingType: r.mappingType })), regulations: c.regulations.map((r) => ({ code: r.article.regulation.code, article: r.article.articleCode })),
+            risks: definitions.get(c.id)
+                ? (definitions.get(c.id).riskIds ?? []).flatMap((id: string) => riskById.has(id)
+                    ? [{ code: riskById.get(id), mappingType: definitions.get(c.id).riskMappings?.find((r: any) => r.riskId === id)?.mappingType ?? 'PRIMARY' }] : [])
+                : c.risks.map(r => ({ code: r.risk.riskId, mappingType: r.mappingType })),
+            regulations: definitions.get(c.id)
+                ? (definitions.get(c.id).regulationArticleIds ?? []).flatMap((id: string) => {
+                    const article = regulationById.get(id);
+                    return article ? [{ code: article.regulation.code, article: article.articleCode }] : [];
+                })
+                : c.regulations.map(r => ({ code: r.article.regulation.code, article: r.article.articleCode })),
         }));
     }
 
     /** Şablonun “Geçerli Parametreler” sayfası: yılın kodları + organizasyon + ekip e-postaları. */
     async templateReference(year: number) {
-        const [set, dirs, units, team, regs, gmys] = await Promise.all([
+        const [set, organization, team, regs] = await Promise.all([
             this.params.getParams(year),
-            this.prisma.directorate.findMany({ where: { isActive: true }, select: { name: true, code: true, gmyUnit: { select: { name: true } } }, orderBy: { name: 'asc' } }),
-            this.prisma.orgUnit.findMany({ where: { isActive: true }, select: { name: true, directorate: { select: { name: true } } }, orderBy: { name: 'asc' } }),
+            loadOrganization(this.prisma, year),
             this.prisma.planningTeamMember.findMany({ where: { year, isActive: true }, select: { user: { select: { email: true, firstName: true, lastName: true } } } }),
             this.prisma.regulation.findMany({ where: { isActive: true }, select: { code: true, name: true, articles: { select: { articleCode: true }, take: 500 } }, orderBy: { code: 'asc' } }),
-            this.prisma.gmy.findMany({ where: { isActive: true }, select: { name: true, code: true }, orderBy: { name: 'asc' } }),
         ]);
         const maxRows = Number(set.params.find(p => p.group === 'SYS' && p.code === 'MAX_IMPORT_ROWS')?.value) || 3000;
         const currentInventoryKeys = INVENTORY_KEYS.filter(key => key !== 'priorityCode');
@@ -672,9 +756,13 @@ export class PlanningImportService {
             templateVersion: TEMPLATE_VERSION, year, maxRows: Math.min(maxRows, 5000), operations: IMPORT_OPS, inventoryOperations: INVENTORY_IMPORT_OPS, paramGroups: CURRENT_PARAM_GROUPS,
             params: (set.params as any[]).filter((p) => p.isActive !== false && p.group !== 'SYS' && isCurrentPlanningParam(p)).map((p) => ({ group: p.group, code: p.code, name: p.name, parentCode: p.parentCode })),
             frequencies: FREQUENCY_LABELS, natures: NATURE_LABELS,
-            gmys,
-            directorates: dirs.map((d) => ({ name: d.name, code: d.code, gmy: d.gmyUnit?.name ?? '' })),
-            orgUnits: units.map((u) => ({ name: u.name, directorate: u.directorate.name })),
+            gmys: organization.gmys.filter(row => row.isActive).map(({ name, code }) => ({ name, code })),
+            directorates: organization.directorates.filter(row => row.isActive).map(row => ({
+                name: row.name, code: row.code, gmy: organization.gmys.find(gmy => gmy.id === row.gmyId)?.name ?? '',
+            })),
+            orgUnits: organization.orgUnits.filter(row => row.isActive).map(row => ({
+                name: row.name, directorate: organization.directorates.find(director => director.id === row.directorateId)?.name ?? '',
+            })),
             team: team.map((t) => ({ email: t.user.email, name: `${t.user.firstName} ${t.user.lastName}` })),
             regulations: regs.map((r) => ({ code: r.code, name: r.name, articles: r.articles.map((a) => a.articleCode) })),
             fields: CURRENT_FIELDS, linkColumns: LINK_COLUMNS,

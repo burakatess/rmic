@@ -118,6 +118,7 @@ export interface AnnualPlanConflict {
 }
 
 export interface AnnualPlanPreview {
+    retrospectivePlans?: { controlId: string; code?: string; reason: string }[];
     savedAssignmentDecisions?: AnnualPlanAssignmentDecision[];
     toAdd: { controlId: string; controlCode: string; name: string; frequency: string; periodCount: number; assigneeId: string | null; secondControllerId: string | null }[];
     toRemove: { controlId: string; controlCode: string; name: string }[];

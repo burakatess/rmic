@@ -17,6 +17,7 @@ describe('AnnualPlanService — taslak eşzamanlılık (revision)', () => {
             annualPlanDraft: { findUnique: jest.fn(), create: jest.fn(), findUniqueOrThrow: jest.fn() },
             annualPlanDraftItem: { findMany: jest.fn(), findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn() },
             control: { count: jest.fn() },
+            auditLog: { create: jest.fn() },
         };
         prisma.$transaction = jest.fn((fn: any) => fn(prisma));
         scopeService = {

@@ -1,6 +1,8 @@
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { AppModule } from '../src/app.module';
+import type { Prisma } from '@prisma/client';
+import { inventoryDefinition } from '../src/modules/controls/planning/planning-snapshot';
 import { PrismaService } from '../src/prisma/prisma.service';
 import {
     resetDatabase, seedRoles, createTestUser, createTestDirectorate,
@@ -39,7 +41,7 @@ async function bootstrap() {
             {
                 controlId: control.id,
                 year: 2026,
-                code: `2026.${control.controlId}`,
+                code: `2026-${control.controlId}`,
                 frequency: 'MONTHLY',
                 selectedMonths: [],
                 addedById: admin.id,
@@ -50,7 +52,7 @@ async function bootstrap() {
             {
                 controlId: nonItControl.id,
                 year: 2026,
-                code: `2026.${nonItControl.controlId}`,
+                code: `2026-${nonItControl.controlId}`,
                 frequency: 'MONTHLY',
                 selectedMonths: [],
                 addedById: admin.id,
@@ -65,7 +67,15 @@ async function bootstrap() {
         email: 'playwright-manager@e2e.local', firstName: 'Playwright', lastName: 'Yönetici',
     });
     const planControl = await createTestControl(prisma, { ownerId: admin.id, directorateId: directorate.id });
-    await prisma.control.update({ where: { id: planControl.id }, data: { controlId: 'BTK.9001', name: 'E2E Plan Akışı Kontrolü', type: 'BT_DISI' } });
+    await prisma.control.update({ where: { id: planControl.id }, data: { controlId: 'BTK-9001', name: 'E2E Plan Akışı Kontrolü', type: 'BT_DISI' } });
+    const inventoryControls = await prisma.control.findMany({
+        where: { id: { in: [control.id, nonItControl.id, planControl.id] } },
+    });
+    await prisma.controlInventoryYear.createMany({
+        data: inventoryControls.map(row => ({
+            controlId: row.id, year: new Date().getFullYear(), definition: inventoryDefinition(row) as Prisma.InputJsonObject,
+        })),
+    });
     const annualDraft = await prisma.annualPlanDraft.create({
         data: { year: 2026, revision: 1, status: 'OPEN', updatedById: admin.id },
     });

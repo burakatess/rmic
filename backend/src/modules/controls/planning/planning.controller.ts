@@ -8,8 +8,8 @@ import { PlanningMasterService } from './planning-master.service';
 import { PlanningImportService } from './planning-import.service';
 import {
     AnalysisQueryDto, CompareQueryDto, CreatePlanningParamDto, CreatePlanningYearDto, HolidayDto, ImportRowsDto, OptimizationGroupDto, OrgUnitDto,
-    ParamListQueryDto, PlanningYearStatusDto, SaveScenarioDto, ScenarioDto, SuggestAssignmentsDto, TeamMemberDto, UpdateHolidayDto, UpdateOrgUnitDto,
-    UpdatePlanningParamDto,
+    ParamListQueryDto, PlanningYearStatusDto, PlanningYearTransferDto, SaveScenarioDto, ScenarioDto, SuggestAssignmentsDto, TeamMemberDto, UpdateHolidayDto, UpdateOrgUnitDto,
+    UpdatePlanningParamDto, UpdatePlanningOrganizationDto,
 } from './dto/planning.dto';
 import { isCurrentPlanningParam, CURRENT_FIELDS, LINK_COLUMNS, CURRENT_PARAM_GROUPS, PLAN_STATUS_LABELS, TEMPLATE_VERSION, FREQUENCY_LABELS } from './planning-meta';
 import { IsArray, IsString, ArrayMaxSize } from 'class-validator';
@@ -45,6 +45,13 @@ export class PlanningController {
         return this.params.setYearStatus(year, dto, userId);
     }
 
+    @Post('years/transfer') transferYear(@Body() dto: PlanningYearTransferDto, @CurrentUser('id') userId: string) {
+        return this.master.transferYear(dto, userId);
+    }
+    @Get('years/:year/transfers') transferHistory(@Param('year', ParseIntPipe) year: number) {
+        return this.master.transferHistory(year);
+    }
+
     // ── parametreler ve tatiller
     @Get('years/:year/params') async listParams(@Param('year', ParseIntPipe) year: number, @Query() q: ParamListQueryDto) {
         const set = await this.params.getParams(year);
@@ -71,6 +78,15 @@ export class PlanningController {
         return this.master.upsertTeamMember(year, dto, userId);
     }
     @Delete('team/:id') removeTeam(@Param('id') id: string, @CurrentUser('id') userId: string) { return this.master.removeTeamMember(id, userId); }
+
+    @Get('years/:year/organization') organization(@Param('year', ParseIntPipe) year: number, @Query('catalog') catalog?: string) {
+        return this.master.yearOrganization(year, catalog === 'true');
+    }
+    @Put('years/:year/organization') updateOrganization(
+        @Param('year', ParseIntPipe) year: number, @Body() dto: UpdatePlanningOrganizationDto, @CurrentUser('id') userId: string,
+    ) {
+        return this.master.updateYearOrganization(year, dto, userId);
+    }
 
     // ── birimler ve optimizasyon grupları
     @Get('org-units') listOrgUnits() { return this.master.listOrgUnits(); }
@@ -100,7 +116,7 @@ export class PlanningController {
     }
     @Get('import/jobs') importJobs() { return this.importer.listJobs(); }
     @Get('import/jobs/:id') importJob(@Param('id') id: string) { return this.importer.getJob(id); }
-    @Get('export/inventory') exportInventory() { return this.importer.inventoryExport(); }
+    @Get('export/inventory') exportInventory(@Query('year', new ParseIntPipe({ optional: true })) year?: number) { return this.importer.inventoryExport(year); }
     @Get(':year/template-reference') templateReference(@Param('year', ParseIntPipe) year: number) { return this.importer.templateReference(year); }
 }
 

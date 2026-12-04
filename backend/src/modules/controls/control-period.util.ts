@@ -176,6 +176,8 @@ export function computeScopePeriods(
             }
             return periods;
         }
+        case 'DAILY':
+        case 'WEEKLY':
         case 'MONTHLY': {
             const periods: ScopePeriod[] = [];
             for (let m = 0; m < 12; m++) {
@@ -189,20 +191,6 @@ export function computeScopePeriods(
             }
             return periods;
         }
-        case 'WEEKLY': {
-            const fridays = getFridaysInYear(year);
-            return fridays.map((f, idx) => ({
-                periodKey: `W${(idx + 1).toString().padStart(2, '0')}`,
-                periodLabel: `${year} — Hafta ${idx + 1} (${f.toLocaleDateString('tr-TR')})`,
-                start: f,
-                end: endOfDay(f),
-                targetDate: f,
-            }));
-        }
-        case 'DAILY':
-            // Günlük kontroller için otomatik dönem/task üretilmez (legacy davranışla
-            // aynı — aşırı task patlaması riski, bkz. plan "Bilinçli Varsayımlar").
-            return [];
         case 'AD_HOC':
         default: {
             // Tekil tarih: scope.controlDate > selectedMonths[0] (son iş günü) > yılın son iş günü
