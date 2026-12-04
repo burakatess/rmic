@@ -136,7 +136,7 @@ export class DocumentsService {
 
     // ---------- yazma ----------
 
-    private async inspectOrThrow(file: UploadedDoc | undefined): Promise<InspectOk> {
+    async inspectOrThrow(file: UploadedDoc | undefined): Promise<InspectOk> {
         if (!file?.buffer) throw new BadRequestException('Dosya seçilmedi');
         const { maxFileMb } = await this.settings.get();
         const r = inspectFile(file.buffer, file.originalname, { ...DEFAULT_INSPECT_LIMITS, maxBytes: maxFileMb * 1024 * 1024 });

@@ -5,11 +5,11 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { PageShell, PageHeader, Button, Modal, StatusBadge, Tabs, Input, Select, Textarea, LoadingState, ErrorState } from '@/components/ui';
 import { useToast } from '@/components/ui/Toast';
-import { PermissionGate } from '@/components/auth';
+import { PermissionGate, useAuth } from '@/components/auth';
 import api from '@/lib/api';
 import type { DirectorateOption, UserOption } from '@/lib/api';
 import {
-    documentsApi, saveDownload, ACCEPT_EXTENSIONS, CLASS_VARIANT, DOC_STATUS_LABEL, DOC_STATUS_VARIANT, DOC_TYPE_LABEL, EXTRACT_LABEL, SCAN_VARIANT,
+    documentsApi, comparisonsApi, saveDownload, ACCEPT_EXTENSIONS, CLASS_VARIANT, DOC_STATUS_LABEL, DOC_STATUS_VARIANT, DOC_TYPE_LABEL, EXTRACT_LABEL, SCAN_VARIANT,
     personName, fmtBytes,
     type DocDetail, type DocVersion, type DocContent, type DocHistoryEntry, type DocMeta, type DocType, type DocClassification,
 } from '@/lib/documents-api';
@@ -62,6 +62,14 @@ function DocumentDetail() {
     const { id } = useParams<{ id: string }>();
     const router = useRouter();
     const { success, error: showError } = useToast();
+    const { hasPermission } = useAuth();
+    // Önceki sürümle karşılaştırma: deterministik iş başlatılır, sonuç ekranına gidilir (yetki backend'de de denetlenir).
+    const compareWithPrevious = hasPermission('document:compare') ? async (prev: DocVersion, v: DocVersion) => {
+        try {
+            const c = await comparisonsApi.create({ versionId: prev.id }, { versionId: v.id });
+            router.push(`/documents/compare/${c.id}`);
+        } catch (e) { showError('Karşılaştırma başlatılamadı', e instanceof Error ? e.message : 'Beklenmeyen hata'); }
+    } : undefined;
     const [doc, setDoc] = useState<DocDetail | null>(null);
     const [meta, setMeta] = useState<DocMeta | null>(null);
     const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -155,7 +163,7 @@ function DocumentDetail() {
 
             <div className="mt-4">
                 {tab === 'general' && <GeneralTab doc={doc} />}
-                {tab === 'versions' && <VersionsTab doc={doc} onDownload={download} onRescan={(v) => run(() => documentsApi.rescan(id, v.id), 'Tarama kuyruğa alındı', `v${v.versionNo} yeniden taranacak.`)} />}
+                {tab === 'versions' && <VersionsTab doc={doc} onDownload={download} onRescan={(v) => run(() => documentsApi.rescan(id, v.id), 'Tarama kuyruğa alındı', `v${v.versionNo} yeniden taranacak.`)} onCompare={compareWithPrevious} />}
                 {tab === 'content' && <ContentTab doc={doc} />}
                 {tab === 'access' && <AccessTab doc={doc} busy={busy}
                     onGrant={(body) => run(() => documentsApi.grantAccess(id, body), 'Paylaşıldı', 'Erişim eklendi.')}
@@ -230,7 +238,8 @@ function GeneralTab({ doc }: { doc: DocDetail }) {
     );
 }
 
-function VersionsTab({ doc, onDownload, onRescan }: { doc: DocDetail; onDownload: (v: DocVersion) => void; onRescan: (v: DocVersion) => void }) {
+function VersionsTab({ doc, onDownload, onRescan, onCompare }: { doc: DocDetail; onDownload: (v: DocVersion) => void; onRescan: (v: DocVersion) => void; onCompare?: (prev: DocVersion, v: DocVersion) => void }) {
+    const comparable = (x?: DocVersion) => !!x && x.scanStatus === 'CLEAN' && x.extractStatus === 'DONE';
     return (
         <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
             <table className="min-w-full text-sm">
@@ -240,7 +249,7 @@ function VersionsTab({ doc, onDownload, onRescan }: { doc: DocDetail; onDownload
                     <th className="px-3 py-2 text-left">Not</th><th className="px-3 py-2" />
                 </tr></thead>
                 <tbody className="divide-y divide-slate-100">
-                    {doc.versions.map(v => (
+                    {doc.versions.map((v, i) => (
                         <tr key={v.id}>
                             <td className="px-3 py-2 font-semibold">v{v.versionNo}{v.id === doc.currentVersion?.id && <span className="ml-1 text-[10px] font-normal text-blue-600">güncel</span>}{doc.publishedVersionNo === v.versionNo && <span className="ml-1 text-[10px] font-normal text-emerald-600">yayımlanan</span>}</td>
                             <td className="px-3 py-2"><div className="max-w-[220px] truncate" title={v.fileName}>{v.fileName}</div><div className="font-mono text-[10px] text-slate-400" title="SHA-256">{v.sha256.slice(0, 16)}…</div></td>
@@ -250,6 +259,7 @@ function VersionsTab({ doc, onDownload, onRescan }: { doc: DocDetail; onDownload
                             <td className="px-3 py-2 text-xs">{personName(v.uploadedBy)}<div className="text-slate-400">{fmt(v.createdAt)}</div></td>
                             <td className="px-3 py-2 text-xs max-w-[200px] truncate" title={v.changeNote ?? ''}>{v.changeNote || '—'}</td>
                             <td className="px-3 py-2 text-right whitespace-nowrap">
+                                {onCompare && comparable(v) && comparable(doc.versions[i + 1]) && <Button size="sm" variant="ghost" onClick={() => onCompare(doc.versions[i + 1], v)}>v{doc.versions[i + 1].versionNo} ile karşılaştır</Button>}
                                 {doc.can.download && v.usable && <Button size="sm" variant="outline" onClick={() => onDownload(v)}>İndir</Button>}
                                 {doc.can.rescan && (v.scanStatus === 'ERROR' || v.scanStatus === 'PENDING') && <Button size="sm" variant="ghost" onClick={() => onRescan(v)}>Yeniden Tara</Button>}
                             </td>

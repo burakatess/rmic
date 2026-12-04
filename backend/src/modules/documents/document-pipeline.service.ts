@@ -13,6 +13,8 @@ import { DocSettingsService } from './doc-settings.service';
 
 export const JOB_SCAN = 'DOC_SCAN';
 export const JOB_EXTRACT = 'DOC_EXTRACT';
+export const UNSUPPORTED_MESSAGE = 'Bu dosya türünden metin çıkarılamıyor';
+export const NO_TEXT_MESSAGE = 'Dosyada metin bulunamadı (taranmış görüntü olabilir; bu kurulumda OCR yok)';
 
 /**
  * Yükleme sonrası hat: SCAN (ClamAV) → temizse CLEAN bölgesine taşı → EXTRACT (metin + bölüm parçaları).
@@ -64,6 +66,41 @@ export class DocumentPipelineService implements OnModuleInit {
         return { configured: true, reachable, version: reachable ? await clamVersion(quick) : null };
     }
 
+    /**
+     * Ortak tarama adımı (kalıcı sürüm ve geçici yükleme). Tarayıcı yoksa/erişilemezse yeniden denenir;
+     * dosya o sürede karantinada kalır.
+     */
+    async scanBuffer(data: Buffer): Promise<{ status: 'CLEAN' } | { status: 'INFECTED'; signature: string }> {
+        const opts = this.scannerOptions();
+        if (!opts) throw new RetryableJobError('Virüs tarayıcı yapılandırılmadı (CLAMAV_HOST); dosya karantinada bekliyor');
+        try {
+            const verdict = await clamScan(opts, data);
+            return verdict.status === 'INFECTED' ? { status: 'INFECTED', signature: verdict.signature } : { status: 'CLEAN' };
+        } catch (e) {
+            if (e instanceof ScannerUnavailableError) throw new RetryableJobError(`${e.message}; dosya karantinada bekliyor`);
+            if (e instanceof ScannerError) throw new FinalJobError(e.message);
+            throw e;
+        }
+    }
+
+    /** Ortak metin çıkarma adımı. Çağıran desteklenen uzantıyı önceden denetler. */
+    async extractChunks(data: Buffer, extension: string, ref: string) {
+        const spec = SUPPORTED_EXTENSIONS[extension];
+        if (!spec) throw new FinalJobError(UNSUPPORTED_MESSAGE);
+        const { chunkMaxChars } = await this.settings.get();
+        let result;
+        try {
+            result = await extractBlocks(data, spec.kind);
+        } catch (e) {
+            if (e instanceof ExtractionError) throw new FinalJobError(`Metin çıkarılamadı: ${e.message}`);
+            this.logger.error(`Metin çıkarma hatası (${ref}): ${(e as Error).message}`);
+            throw new FinalJobError('Metin çıkarılamadı: dosya okunamadı');
+        }
+        const chunks = buildChunks(result.blocks, chunkMaxChars);
+        const charCount = chunks.reduce((n, c) => n + c.text.length, 0);
+        return { chunks, charCount, result };
+    }
+
     private versionIdOf(job: DocJob): string {
         const id = (job.payload as { versionId?: string })?.versionId;
         if (!id) throw new FinalJobError('İş yükü geçersiz');
@@ -75,17 +112,8 @@ export class DocumentPipelineService implements OnModuleInit {
         const v = await this.prisma.documentVersion.findUnique({ where: { id: versionId } });
         if (!v) throw new FinalJobError('Sürüm bulunamadı');
         if (v.scanStatus === 'CLEAN' || v.scanStatus === 'INFECTED') return { skipped: v.scanStatus };
-        const opts = this.scannerOptions();
-        if (!opts) throw new RetryableJobError('Virüs tarayıcı yapılandırılmadı (CLAMAV_HOST); dosya karantinada bekliyor');
         const data = await this.storage.get('QUARANTINE', v.storageKey);
-        let verdict;
-        try {
-            verdict = await clamScan(opts, data);
-        } catch (e) {
-            if (e instanceof ScannerUnavailableError) throw new RetryableJobError(`${e.message}; dosya karantinada bekliyor`);
-            if (e instanceof ScannerError) throw new FinalJobError(e.message);
-            throw e;
-        }
+        const verdict = await this.scanBuffer(data);
         if (verdict.status === 'INFECTED') {
             await this.prisma.$transaction(async (tx) => {
                 await tx.documentVersion.update({ where: { id: v.id }, data: { scanStatus: 'INFECTED', scanDetail: verdict.signature, scannedAt: new Date() } });
@@ -109,23 +137,12 @@ export class DocumentPipelineService implements OnModuleInit {
         const v = await this.prisma.documentVersion.findUnique({ where: { id: versionId } });
         if (!v) throw new FinalJobError('Sürüm bulunamadı');
         if (v.scanStatus !== 'CLEAN' || v.storageZone !== 'CLEAN') throw new FinalJobError('Taranmamış dosyadan metin çıkarılmaz');
-        const spec = SUPPORTED_EXTENSIONS[v.extension];
-        if (!spec) {
-            await this.prisma.documentVersion.update({ where: { id: v.id }, data: { extractStatus: 'UNSUPPORTED', extractError: 'Bu dosya türünden metin çıkarılamıyor' } });
+        if (!SUPPORTED_EXTENSIONS[v.extension]) {
+            await this.prisma.documentVersion.update({ where: { id: v.id }, data: { extractStatus: 'UNSUPPORTED', extractError: UNSUPPORTED_MESSAGE } });
             return { status: 'UNSUPPORTED' };
         }
-        const { chunkMaxChars } = await this.settings.get();
         const data = await this.storage.get('CLEAN', v.storageKey);
-        let result;
-        try {
-            result = await extractBlocks(data, spec.kind);
-        } catch (e) {
-            if (e instanceof ExtractionError) throw new FinalJobError(`Metin çıkarılamadı: ${e.message}`);
-            this.logger.error(`Metin çıkarma hatası (${v.id}): ${(e as Error).message}`);
-            throw new FinalJobError('Metin çıkarılamadı: dosya okunamadı');
-        }
-        const chunks = buildChunks(result.blocks, chunkMaxChars);
-        const charCount = chunks.reduce((n, c) => n + c.text.length, 0);
+        const { chunks, charCount, result } = await this.extractChunks(data, v.extension, v.id);
         const noText = charCount === 0;
         await this.prisma.$transaction(async (tx) => {
             await tx.documentChunk.deleteMany({ where: { versionId: v.id } });
@@ -133,7 +150,7 @@ export class DocumentPipelineService implements OnModuleInit {
             await tx.documentVersion.update({
                 where: { id: v.id },
                 data: noText
-                    ? { extractStatus: 'FAILED', extractError: 'Dosyada metin bulunamadı (taranmış görüntü olabilir; bu kurulumda OCR yok)', pageCount: result.pageCount ?? null, charCount: 0 }
+                    ? { extractStatus: 'FAILED', extractError: NO_TEXT_MESSAGE, pageCount: result.pageCount ?? null, charCount: 0 }
                     : { extractStatus: 'DONE', extractError: null, pageCount: result.pageCount ?? null, charCount },
             });
             await tx.auditLog.create({ data: { action: noText ? 'DOCUMENT_EXTRACT_EMPTY' : 'DOCUMENT_EXTRACTED', entityType: 'DocumentVersion', entityId: v.id, actorType: 'SYSTEM', newValue: { documentId: v.documentId, chunks: chunks.length, charCount } } });
