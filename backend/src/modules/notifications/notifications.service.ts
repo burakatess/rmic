@@ -24,6 +24,7 @@ const PENDING_TITLE: Record<PendingKind, string> = {
     FOLLOWUP_DELETION: 'Onayınızı bekleyen takip silme talebi',
     FINDING_CLOSURE: 'Onayınızı bekleyen bulgu kapanış değerlendirmesi',
     FINDING_DELETION: 'Onayınızı bekleyen bulgu silme talebi',
+    DOCUMENT_REVIEW: 'Yayın onayınızı bekleyen doküman',
 };
 
 const DECISION_TITLE: Record<DecisionKind, string> = {
@@ -47,6 +48,8 @@ const DECISION_TITLE: Record<DecisionKind, string> = {
     TEST_DELETE_REJECTED: 'Kontrol testi silme talebiniz reddedildi',
     RISK_DELETED: 'Risk Yönetimi kaydı silme talebiniz onaylandı',
     RISK_DELETE_REJECTED: 'Risk Yönetimi kaydı silme talebiniz reddedildi',
+    DOCUMENT_PUBLISHED: 'Dokümanınız onaylandı ve yayımlandı',
+    DOCUMENT_REJECTED: 'Doküman yayın talebiniz reddedildi',
 };
 
 @Injectable()
@@ -129,7 +132,7 @@ export class NotificationsService {
                 id: `approval-${p.kind}-${p.recordId}`,
                 type: 'APPROVAL_PENDING' as const,
                 title: PENDING_TITLE[p.kind],
-                message: `${p.code} — ${p.finding?.findingId ?? "Manuel aksiyon planı"}${p.requestedBy ? ` (${p.requestedBy.name})` : ''}`.slice(0, 140),
+                message: `${p.code} — ${p.kind === 'DOCUMENT_REVIEW' ? (p.description ?? '') : (p.finding?.findingId ?? "Manuel aksiyon planı")}${p.requestedBy ? ` (${p.requestedBy.name})` : ''}`.slice(0, 140),
                 date: p.requestedAt,
                 link: p.link,
             })),

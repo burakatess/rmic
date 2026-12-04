@@ -166,6 +166,21 @@ const navigation: NavItem[] = [
         ],
     },
     {
+        // Doküman Yönetimi (2026-12): Aşama 2'de depo; karşılaştırma/raporlar sonraki aşamalarda eklenir.
+        label: 'Doküman Yönetimi',
+        permission: 'document:view',
+        icon: (
+            <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M7 3h7l4 4v12.5A1.5 1.5 0 0116.5 21h-9A1.5 1.5 0 016 19.5v-15A1.5 1.5 0 017.5 3z" fill="currentColor" fillOpacity="0.2" />
+                <path d="M14 3v4h4" fill="none" />
+                <path d="M9 12h6M9 15.5h4" fill="none" />
+            </svg>
+        ),
+        children: [
+            { label: 'Doküman Deposu', href: '/documents' },
+        ],
+    },
+    {
         label: 'Raporlama & Analitik',
         href: '/reports',
         permission: 'report:view',

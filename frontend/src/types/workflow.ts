@@ -35,10 +35,10 @@ export interface DeletionRequestRow {
 
 /** Taleplerim: gönderdiğim, karar bekleyen onay / silme talepleri. */
 export interface MyRequestItem {
-    kind: 'TEST_APPROVAL' | 'ACTION_APPROVAL' | 'FOLLOWUP_APPROVAL' | 'FINDING_CLOSURE' | 'PERIOD_APPROVAL' | 'DELETION';
+    kind: 'TEST_APPROVAL' | 'ACTION_APPROVAL' | 'FOLLOWUP_APPROVAL' | 'FINDING_CLOSURE' | 'PERIOD_APPROVAL' | 'DELETION' | 'DOCUMENT_REVIEW';
     recordType: string; recordId: string; code: string; title: string | null; link: string; submittedAt: string; reason: string | null;
     approvers: Approver[]; approverNote: string | null;
-    withdraw: { via: 'WORKFLOW'; entityType: WorkflowEntityType } | { via: 'DELETION'; type: DeletionRequestRow['type'] };
+    withdraw: { via: 'WORKFLOW'; entityType: WorkflowEntityType } | { via: 'DELETION'; type: DeletionRequestRow['type'] } | { via: 'DOCUMENT' };
 }
 
 export const ENTITY_LABELS: Record<WorkflowEntityType, string> = {

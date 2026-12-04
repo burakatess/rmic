@@ -97,6 +97,7 @@ export class DocumentsService {
             where: { AND: [{ id }, documentViewWhere(a)] },
             include: {
                 owner: userName, createdBy: userName, directorate: { select: { id: true, name: true } },
+                submittedBy: userName, approvedBy: userName, rejectedBy: userName, archivedBy: userName,
                 currentVersion: versionSummary,
                 versions: { orderBy: { versionNo: 'desc' }, ...versionSummary },
                 access: { select: { id: true, canEdit: true, user: userName, directorate: { select: { id: true, name: true } } } },
@@ -104,7 +105,23 @@ export class DocumentsService {
         });
         if (!doc) throw new NotFoundException('Doküman bulunamadı');
         const canEdit = matchesPermission(a.permissions, 'document:edit') && !!(await this.prisma.document.findFirst({ where: { AND: [{ id }, documentEditWhere(a)] }, select: { id: true } }));
-        return { ...this.present(doc), canEdit, canDownload: matchesPermission(a.permissions, 'document:download') };
+        const approver = matchesPermission(a.permissions, 'document:approve');
+        const uploader = doc.currentVersion?.uploadedBy?.id;
+        // Arayüz bayrakları — asıl denetim her uçta backend'de tekrar yapılır.
+        const can = {
+            edit: canEdit && doc.status !== 'ARCHIVED',
+            download: matchesPermission(a.permissions, 'document:download'),
+            addVersion: canEdit && matchesPermission(a.permissions, 'document:create') && doc.status !== 'ARCHIVED',
+            submit: canEdit && doc.status === 'DRAFT' && doc.currentVersion?.scanStatus === 'CLEAN',
+            withdraw: doc.status === 'IN_REVIEW' && doc.submittedById === a.userId,
+            decide: approver && doc.status === 'IN_REVIEW' && doc.submittedById !== a.userId && uploader !== a.userId,
+            archive: approver && (doc.status === 'PUBLISHED' || doc.status === 'DRAFT'),
+            restore: approver && doc.status === 'ARCHIVED',
+            delete: canEdit && matchesPermission(a.permissions, 'document:delete') && doc.status !== 'PUBLISHED' && doc.status !== 'IN_REVIEW',
+            manageAccess: canEdit,
+            rescan: matchesPermission(a.permissions, 'document:settings'),
+        };
+        return { ...this.present(doc), canEdit, canDownload: can.download, can };
     }
 
     private present<T extends { classification: DocumentClassification; currentVersion?: any; versions?: any[] }>(d: T) {
@@ -223,7 +240,8 @@ export class DocumentsService {
                 });
                 // Yeni sürüm yayın onayından geçmelidir: yayımlanmış/onaylı doküman taslağa döner (Aşama 2 yaşam döngüsü).
                 const status = doc.status === 'PUBLISHED' || doc.status === 'APPROVED' || doc.status === 'IN_REVIEW' ? 'DRAFT' : doc.status;
-                await tx.document.update({ where: { id }, data: { currentVersionId: version.id, status } });
+                // İncelemedeki talep yeni içerikle geçersizleşir; yayın bilgisi (publishedAt/VersionNo) geçmiş olarak kalır.
+                await tx.document.update({ where: { id }, data: { currentVersionId: version.id, status, ...(doc.status === 'IN_REVIEW' ? { submittedAt: null, submitNote: null } : {}) } });
                 await this.jobs.enqueue(tx, { type: JOB_SCAN, payload: { versionId: version.id }, createdById: a.userId, maxAttempts: 8 });
                 await tx.auditLog.create({
                     data: {
@@ -281,8 +299,11 @@ export class DocumentsService {
         const a = await this.actor(user);
         const doc = await this.loadEditable(a, id);
         if (doc.status === 'PUBLISHED') throw new BadRequestException('Yayımlanmış doküman silinemez; önce arşivleyin');
+        if (doc.status === 'IN_REVIEW') throw new BadRequestException('Onaydaki doküman silinemez; önce onay talebini geri çekin');
         await this.prisma.$transaction(async (tx) => {
-            await tx.document.update({ where: { id }, data: { deletedAt: new Date() } });
+            // Durum koşullu: eşzamanlı onaya gönderme ile yarışta onaydaki doküman silinmez.
+            const r = await tx.document.updateMany({ where: { id, deletedAt: null, status: { notIn: ['PUBLISHED', 'IN_REVIEW'] } }, data: { deletedAt: new Date() } });
+            if (r.count !== 1) throw new ConflictException('Doküman durumu değişmiş; sayfayı yenileyip tekrar deneyin');
             await tx.auditLog.create({ data: { userId: a.userId, action: 'DOCUMENT_DELETE', entityType: 'Document', entityId: id, actorType: 'USER', oldValue: { code: doc.code, title: doc.title, status: doc.status }, newValue: { reason: reason.trim() } } });
         });
         return { id, deleted: true };

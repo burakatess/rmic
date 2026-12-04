@@ -23,6 +23,7 @@ const KIND: Record<WorkflowPendingItem['kind'], { label: string; variant: BV }> 
     FOLLOWUP_DELETION: { label: 'Takip Silme', variant: 'critical' },
     FINDING_CLOSURE: { label: 'Bulgu Kapanışı', variant: 'success' },
     FINDING_DELETION: { label: 'Bulgu Silme', variant: 'critical' },
+    DOCUMENT_REVIEW: { label: 'Doküman Yayın Onayı', variant: 'info' },
 };
 
 const DECISION: Record<string, { label: string; variant: BV }> = {
@@ -46,6 +47,8 @@ const DECISION: Record<string, { label: string; variant: BV }> = {
     TEST_DELETE_REJECTED: { label: 'Test Silme Talebi Reddedildi', variant: 'warning' },
     RISK_DELETED: { label: 'Risk Kaydı Silindi', variant: 'neutral' },
     RISK_DELETE_REJECTED: { label: 'Risk Kaydı Silme Talebi Reddedildi', variant: 'warning' },
+    DOCUMENT_PUBLISHED: { label: 'Doküman Yayımlandı', variant: 'success' },
+    DOCUMENT_REJECTED: { label: 'Doküman Yayın Talebi Reddedildi — Düzeltin', variant: 'critical' },
 };
 
 const fmt = (d?: string | null) => {
@@ -120,7 +123,7 @@ export function WorkflowApprovalsPanel({ onCountChange }: { onCountChange?: (n: 
                     <span className="font-mono text-[11px] text-violet-700">{i.finding.findingId}</span>
                     {i.finding.summary && <span className="block text-xs text-slate-600 truncate">{i.finding.summary}</span>}
                 </Link>
-            ) : <span className="text-xs text-slate-500">Manuel aksiyon planı</span>,
+            ) : <span className="text-xs text-slate-500">{i.kind === 'DOCUMENT_REVIEW' ? '—' : 'Manuel aksiyon planı'}</span>,
         },
         {
             key: 'detail', header: 'Açıklama / Gerekçe', defaultWidth: 220,
@@ -140,10 +143,10 @@ export function WorkflowApprovalsPanel({ onCountChange }: { onCountChange?: (n: 
         },
         {
             key: 'ops', header: '', defaultWidth: 210,
-            render: (i) => i.kind === 'FOLLOWUP_APPROVAL' || i.kind === 'FINDING_CLOSURE' || !i.finding ? (
+            render: (i) => i.kind === 'FOLLOWUP_APPROVAL' || i.kind === 'FINDING_CLOSURE' || i.kind === 'DOCUMENT_REVIEW' || !i.finding ? (
                 // Takip onayı ve bulgu kapanışı değerlendirmenin okunmasını gerektirir; manuel (bulgusuz)
                 // kayıtların işlemleri bulgu ucundan yapılamaz — karar kaydın kendi detay ekranında verilir.
-                <Link href={i.link}><Button size="sm" variant="primary">{i.kind === 'FINDING_CLOSURE' ? 'Kapanışı İncele' : i.kind === 'FOLLOWUP_APPROVAL' ? 'Değerlendirmeyi İncele' : 'İncele'}</Button></Link>
+                <Link href={i.link}><Button size="sm" variant="primary">{i.kind === 'FINDING_CLOSURE' ? 'Kapanışı İncele' : i.kind === 'FOLLOWUP_APPROVAL' ? 'Değerlendirmeyi İncele' : i.kind === 'DOCUMENT_REVIEW' ? 'Dokümanı İncele' : 'İncele'}</Button></Link>
             ) : (
                 <div className="flex gap-1.5">
                     <Button size="sm" variant="primary" onClick={() => { setReason(''); setDeciding({ item: i, approve: true }); }}>
@@ -186,7 +189,7 @@ export function WorkflowApprovalsPanel({ onCountChange }: { onCountChange?: (n: 
                 pageSize={Math.max(filtered.length, 1)}
                 onPageChange={() => undefined}
                 storageKey="workflow-approvals-table"
-                emptyTitle="Onayınızı bekleyen aksiyon, takip, bulgu kapanışı veya bulgu silme talebi yok"
+                emptyTitle="Onayınızı bekleyen aksiyon, takip, bulgu kapanışı, bulgu silme veya doküman yayın talebi yok"
                 emptyDescription="İkinci kontrolcüsü olduğunuz kayıtlar onaya gönderildiğinde burada görünür."
                 onRefresh={load}
             />
