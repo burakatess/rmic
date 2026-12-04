@@ -10,6 +10,8 @@ import { DocSettingsService } from './doc-settings.service';
 import { DocJobsService } from './jobs/doc-jobs.service';
 import { TempUploadService } from './comparison/temp-upload.service';
 import { ComparisonService } from './comparison/comparison.service';
+import { ComparisonAiService } from './comparison/ai/comparison-ai.service';
+import { AiModule } from '../ai/ai.module';
 import { ComparisonsController, TempUploadsController } from './comparison/comparison.controller';
 import { LocalDiskStorage, STORAGE_PROVIDER, StorageProvider } from './storage/storage.provider';
 
@@ -26,10 +28,11 @@ export function storageFactory(config: ConfigService): StorageProvider {
 }
 
 @Module({
+    imports: [AiModule],
     controllers: [DocumentsController, DocumentLifecycleController, TempUploadsController, ComparisonsController],
     providers: [
         DocumentsService, DocumentLifecycleService, DocumentPipelineService, DocSettingsService, DocJobsService,
-        TempUploadService, ComparisonService,
+        TempUploadService, ComparisonService, ComparisonAiService,
         { provide: STORAGE_PROVIDER, useFactory: storageFactory, inject: [ConfigService] },
     ],
     exports: [DocumentsService, DocumentLifecycleService, DocJobsService, TempUploadService, ComparisonService, STORAGE_PROVIDER],

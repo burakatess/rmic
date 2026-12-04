@@ -161,7 +161,23 @@ export interface ComparisonChange {
     targetPath: string | null; targetHeading: string | null; targetText: string | null;
     similarity: number | null; ops: DiffOp[] | null; signals: ChangeSignal[]; signalDetail: SignalDetail | null;
     review: ChangeReview; reviewNote: string | null; reviewedAt: string | null; reviewedBy: PersonRef | null;
+    aiSeverity: AiSeverity | null; aiCategory: string | null; aiExplanation: string | null; aiQuote: string | null; aiQuoteVerified: boolean | null;
 }
+
+export type AiSeverity = 'LOW' | 'MEDIUM' | 'HIGH';
+export interface AiRun {
+    id: string; status: CompareStatus; model: string | null; external: boolean; sentChanges: number; skippedChanges: number; sentChars: number;
+    maskedCounts: Record<string, number> | null; tokensIn: number | null; tokensOut: number | null; rejected: number; summary: string | null;
+    error: string | null; createdAt: string; finishedAt: string | null; createdBy: PersonRef | null;
+}
+export interface AiStatus { allowed: boolean; reason: string | null; external: boolean; model: string | null; latestRun: AiRun | null }
+export const AI_SEVERITY_LABEL: Record<AiSeverity, string> = { HIGH: 'Yüksek önem', MEDIUM: 'Orta önem', LOW: 'Düşük önem' };
+export const AI_SEVERITY_VARIANT: Record<AiSeverity, 'critical' | 'warning' | 'neutral'> = { HIGH: 'critical', MEDIUM: 'warning', LOW: 'neutral' };
+export const AI_CATEGORY_LABEL: Record<string, string> = {
+    OBLIGATION: 'Yükümlülük', DEADLINE: 'Süre', SCOPE: 'Kapsam', RESPONSIBILITY: 'Sorumluluk', THRESHOLD: 'Eşik/limit',
+    DEFINITION: 'Tanım', PROCESS: 'Süreç', EDITORIAL: 'Biçim/ifade', OTHER: 'Diğer',
+};
+export const PII_LABEL: Record<string, string> = { TCKN: 'TCKN', IBAN: 'IBAN', KART: 'kart no', EPOSTA: 'e-posta', TELEFON: 'telefon' };
 
 export interface ComparisonDetail extends ComparisonHeader { changes: ComparisonChange[] }
 
@@ -196,4 +212,6 @@ export const comparisonsApi = {
     review: (id: string, changeId: string, review: ChangeReview, note?: string) =>
         api.request<Pick<ComparisonChange, 'id' | 'review' | 'reviewNote' | 'reviewedAt' | 'reviewedBy'>>(`/document-comparisons/${id}/changes/${changeId}`, { method: 'PATCH', body: note?.trim() ? { review, note: note.trim() } : { review } }),
     remove: (id: string) => api.request<{ deleted: boolean }>(`/document-comparisons/${id}`, { method: 'DELETE' }),
+    aiStatus: (id: string) => api.request<AiStatus>(`/document-comparisons/${id}/ai`),
+    aiRequest: (id: string) => api.request<AiRun>(`/document-comparisons/${id}/ai`, { method: 'POST', body: {} }),
 };

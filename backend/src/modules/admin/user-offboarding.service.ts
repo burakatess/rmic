@@ -220,6 +220,7 @@ export class UserOffboardingService {
             () => q.docComparison.count({ where: { createdById: userId } }),
             () => q.docTempUpload.count({ where: { createdById: userId } }),
             () => q.docComparisonChange.count({ where: { reviewedById: userId } }),
+            () => q.docComparisonAiRun.count({ where: { createdById: userId } }),
         ];
         let total = 0;
         for (const run of queries) total += await run(); // sıralı (transaction istemcisi)

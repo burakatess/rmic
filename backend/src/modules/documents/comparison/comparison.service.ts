@@ -212,7 +212,7 @@ export class ComparisonService implements OnModuleInit {
     // ---------- okuma ----------
 
     /** Sahiplik + sınıf tavanı + sürüm tarafları için güncel doküman erişimi. */
-    private async loadOwned(a: DocActor, id: string) {
+    async loadOwned(a: DocActor, id: string) {
         const c = await this.prisma.docComparison.findFirst({ where: { id, createdById: a.userId, deletedAt: null }, select: listSelect });
         if (!c) throw new NotFoundException('Karşılaştırma bulunamadı');
         if (!allowedClassifications(a.permissions).includes(c.classification)) {
@@ -255,6 +255,7 @@ export class ComparisonService implements OnModuleInit {
                 select: {
                     id: true, seq: true, kind: true, sourcePath: true, sourceHeading: true, sourceText: true, targetPath: true, targetHeading: true, targetText: true,
                     similarity: true, ops: true, signals: true, signalDetail: true, review: true, reviewNote: true, reviewedAt: true, reviewedBy: userName,
+                    aiSeverity: true, aiCategory: true, aiExplanation: true, aiQuote: true, aiQuoteVerified: true,
                 },
             })
             : [];
