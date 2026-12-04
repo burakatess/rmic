@@ -75,6 +75,26 @@ export class DocumentsController {
         return this.docs.rescan(user, id, versionId);
     }
 
+    @Get(':id/versions/:versionId/preview')
+    @RequirePermissions('document:view')
+    preview(@CurrentUser() user: RequestUser, @Param('id') id: string, @Param('versionId') versionId: string, @Req() req: Request) {
+        return this.docs.preview(user, id, versionId, { ip: req.ip, userAgent: req.headers['user-agent'] });
+    }
+
+    /** PDF'in uygulama içinde (tarayıcı görüntüleyicisi) açılması; istemci blob olarak alır. */
+    @Get(':id/versions/:versionId/preview/file')
+    @RequirePermissions('document:download')
+    async previewFile(@CurrentUser() user: RequestUser, @Param('id') id: string, @Param('versionId') versionId: string, @Req() req: Request, @Res() res: Response) {
+        const f = await this.docs.previewFile(user, id, versionId, { ip: req.ip, userAgent: req.headers['user-agent'] });
+        const ascii = f.fileName.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Length', String(f.data.length));
+        res.setHeader('Content-Disposition', `inline; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(f.fileName)}`);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.end(f.data);
+    }
+
     @Get(':id/versions/:versionId/download')
     @RequirePermissions('document:download')
     async download(@CurrentUser() user: RequestUser, @Param('id') id: string, @Param('versionId') versionId: string, @Req() req: Request, @Res() res: Response) {

@@ -29,9 +29,9 @@ export interface ExtractionResult {
 
 export class ExtractionError extends Error { }
 
-const XML_MAX = 50 * 1024 * 1024; // tek XML girdisi için gerçek açılma sınırı
+export const XML_MAX = 50 * 1024 * 1024; // tek XML girdisi için gerçek açılma sınırı
 
-function decodeXml(s: string): string {
+export function decodeXml(s: string): string {
     return s
         .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
         .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
@@ -60,7 +60,7 @@ export function docxXmlToBlocks(xml: string): TextBlock[] {
     return blocks;
 }
 
-function pptxSlides(buf: Buffer): TextBlock[] {
+export function pptxSlides(buf: Buffer): TextBlock[] {
     const entries = listZipEntries(buf);
     const slides = entries
         .map(e => ({ e, n: Number(e.name.match(/^ppt\/slides\/slide(\d+)\.xml$/)?.[1]) }))
