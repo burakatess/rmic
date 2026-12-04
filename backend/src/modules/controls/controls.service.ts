@@ -916,6 +916,9 @@ export class ControlsService {
                     testNo,
                     controlId,
                     plannedDate,
+                    // Yıl her zaman doldurulur: Kontrol Testi listesi ve raporlar `year` ile süzer;
+                    // boş kalınca elle oluşturulan test hiçbir yıl görünümünde çıkmıyordu.
+                    year: plannedDate.getFullYear(),
                     summary: data.summary || null,
                     description: data.description || null,
                     assigneeId: data.assigneeId || null,
