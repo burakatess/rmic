@@ -4,6 +4,8 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import pg from 'pg';
 import * as bcrypt from 'bcrypt';
 import { METHODOLOGY_V1 } from '../src/modules/risk-simulation/calculation-engine';
+import { computeScopePeriods } from '../src/modules/controls/control-period.util';
+import { computePeriodCode } from '../src/modules/controls/period-code.util';
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const adapter = new PrismaPg(pool);
@@ -13,34 +15,6 @@ function randOf<T>(arr: T[]): T { return arr[Math.floor(Math.random() * arr.leng
 function randInt(min: number, max: number) { return Math.floor(Math.random() * (max - min + 1)) + min; }
 function futureDate(days: number): Date { const d = new Date(); d.setDate(d.getDate() + days); return d; }
 function pastDate(days: number): Date { const d = new Date(); d.setDate(d.getDate() - days); return d; }
-
-/** Ayın son iş gününü döner (Cmt→Cuma, Paz→Cuma) */
-function getLastBusinessDay(year: number, month: number): Date {
-    // month: 0-indexed (0=Ocak)
-    const lastDay = new Date(year, month + 1, 0); // Ayın son günü
-    const dow = lastDay.getDay();
-    if (dow === 0) lastDay.setDate(lastDay.getDate() - 2); // Pazar → Cuma
-    else if (dow === 6) lastDay.setDate(lastDay.getDate() - 1); // Cumartesi → Cuma
-    return lastDay;
-}
-
-/** Yılın tüm Cuma tarihlerini döner */
-function getFridaysInYear(year: number): Date[] {
-    const fridays: Date[] = [];
-    const d = new Date(year, 0, 1);
-    // İlk Cuma'yı bul
-    while (d.getDay() !== 5) d.setDate(d.getDate() + 1);
-    while (d.getFullYear() === year) {
-        fridays.push(new Date(d));
-        d.setDate(d.getDate() + 7);
-    }
-    return fridays;
-}
-
-const turkishMonthIndex: Record<string, number> = {
-    'Ocak': 0, 'Şubat': 1, 'Mart': 2, 'Nisan': 3, 'Mayıs': 4, 'Haziran': 5,
-    'Temmuz': 6, 'Ağustos': 7, 'Eylül': 8, 'Ekim': 9, 'Kasım': 10, 'Aralık': 11,
-};
 
 async function main() {
     console.log('🌱 Kapsamlı seed başlıyor...');
@@ -332,45 +306,23 @@ async function main() {
     const currentMonth = now.getMonth(); // 0-indexed
 
     for (const ctrl of controls) {
-        // Frekansa göre planlanan tarih listesini üret
-        let plannedDates: Date[] = [];
-
-        switch (ctrl.frequency) {
-            case 'DAILY':
-                // Günlük kontroller için test kaydı üretilmez
-                break;
-
-            case 'WEEKLY': {
-                // Her Cuma tarihli kayıt
-                plannedDates = getFridaysInYear(currentYear);
-                break;
-            }
-
-            case 'MONTHLY': {
-                // 12 kayıt — her ayın son iş günü
-                for (let m = 0; m < 12; m++) {
-                    plannedDates.push(getLastBusinessDay(currentYear, m));
-                }
-                break;
-            }
-
-            case 'QUARTERLY':
-            case 'SEMI_ANNUAL':
-            case 'ANNUAL':
-            case 'AD_HOC': {
-                // Seçili aylardaki son iş günleri
-                const months: string[] = (ctrl as any).selectedMonths || [];
-                for (const monthName of months) {
-                    const mi = turkishMonthIndex[monthName];
-                    if (mi === undefined) continue;
-                    plannedDates.push(getLastBusinessDay(currentYear, mi));
-                }
-                break;
-            }
-        }
-
-        // Tarih sırasına göre sırala
-        plannedDates.sort((a, b) => a.getTime() - b.getTime());
+        // Gerçek akışla aynı yapı: kontrol → yıl kapsamı (ControlYearScope) → dönem görevleri.
+        // Dönemler uygulamanın kendi motoruyla (computeScopePeriods) hesaplanır; testler
+        // year/scopeId/periodKey ile kapsama bağlanır. Böylece Kontrol Testi listesi (yıl süzgeci),
+        // Dönem Kontrolleri ve Yıllık Kontrol Takvimi (uygulanan plan) örnek veriyi gösterir.
+        const assigneeId = ctrl.testPerformerId || ctrl.ownerId;
+        const scope = await prisma.controlYearScope.create({ data: {
+            controlId: ctrl.id, year: currentYear, status: 'ACTIVE',
+            code: computePeriodCode(ctrl.controlId, currentYear),
+            controlVersion: ctrl.version ?? 1,
+            frequency: ctrl.frequency, selectedMonths: ctrl.selectedMonths ?? [], controlDate: ctrl.controlDate ?? null,
+            assigneeId, secondControllerId: ctrl.reviewerId && ctrl.reviewerId !== assigneeId ? ctrl.reviewerId : null,
+            addedById: uAdmin.id,
+        } });
+        // Günlük kontroller için motor görev üretmez (uygulamayla aynı).
+        const periods = computeScopePeriods(ctrl.frequency, currentYear, { selectedMonths: ctrl.selectedMonths ?? [], controlDate: ctrl.controlDate ?? null })
+            .sort((a, b) => a.targetDate.getTime() - b.targetDate.getTime());
+        const plannedDates = periods.map(pr => pr.targetDate);
 
         // Her planlanan tarih için test kaydı oluştur
         let hasIssueFinding = false; // En az 1 bulgulu test olsun
@@ -425,11 +377,19 @@ async function main() {
                 status = 'BEKLIYOR';
             }
 
+            const period = periods[di];
             const test = await prisma.controlTest.create({ data: {
                 testNo: genTestNo(),
                 controlId: ctrl.id,
                 isAutoGenerated: true,
                 plannedDate,
+                year: currentYear,
+                scopeId: scope.id,
+                periodKey: period.periodKey,
+                periodLabel: period.periodLabel,
+                periodStart: period.start,
+                periodEnd: period.end,
+                secondControllerId: scope.secondControllerId,
                 status: status as any,
                 findingStatus: findingStatus as any,
                 resultText,
@@ -437,7 +397,7 @@ async function main() {
                 completedAt,
                 approvedAt,
                 approvedById,
-                assigneeId: ctrl.testPerformerId || ctrl.ownerId,
+                assigneeId,
                 directorateId: ctrl.directorateId,
             }});
             controlTests.push(test);
