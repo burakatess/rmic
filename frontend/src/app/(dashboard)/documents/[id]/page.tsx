@@ -6,6 +6,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { PageShell, PageHeader, Button, Modal, StatusBadge, Tabs, Input, Select, Textarea, LoadingState, ErrorState } from '@/components/ui';
 import { useToast } from '@/components/ui/Toast';
 import { PermissionGate, useAuth } from '@/components/auth';
+import { DocumentViewer } from '@/components/documents/DocumentViewer';
 import api from '@/lib/api';
 import type { DirectorateOption, UserOption } from '@/lib/api';
 import {
@@ -77,6 +78,7 @@ function DocumentDetail() {
     const [dialog, setDialog] = useState<Dialog>(null);
     const [busy, setBusy] = useState(false);
     const [historyKey, setHistoryKey] = useState(0);
+    const [viewVersionId, setViewVersionId] = useState<string | null>(null);
 
     const load = useCallback(async () => {
         try {
@@ -121,6 +123,7 @@ function DocumentDetail() {
 
     const actions = (
         <div className="flex flex-wrap gap-2">
+            {cv && cv.usable && <Button size="sm" variant="primary" onClick={() => { setViewVersionId(cv.id); setTab('content'); }}>Görüntüle</Button>}
             {cv && can.download && cv.usable && <Button size="sm" variant="outline" onClick={() => download(cv)}>İndir (v{cv.versionNo})</Button>}
             {can.addVersion && <Button size="sm" variant="outline" onClick={() => setDialog('version')}>Yeni Sürüm</Button>}
             {can.edit && <Button size="sm" variant="outline" onClick={() => setDialog('edit')}>Düzenle</Button>}
@@ -153,7 +156,7 @@ function DocumentDetail() {
                 tabs={[
                     { key: 'general', label: 'Genel' },
                     { key: 'versions', label: 'Sürümler', count: doc.versions.length },
-                    { key: 'content', label: 'İçerik' },
+                    { key: 'content', label: 'Görüntüle' },
                     { key: 'access', label: 'Erişim', count: doc.access.length },
                     { key: 'history', label: 'Geçmiş' },
                 ]}
@@ -163,8 +166,8 @@ function DocumentDetail() {
 
             <div className="mt-4">
                 {tab === 'general' && <GeneralTab doc={doc} />}
-                {tab === 'versions' && <VersionsTab doc={doc} onDownload={download} onRescan={(v) => run(() => documentsApi.rescan(id, v.id), 'Tarama kuyruğa alındı', `v${v.versionNo} yeniden taranacak.`)} onCompare={compareWithPrevious} />}
-                {tab === 'content' && <ContentTab doc={doc} />}
+                {tab === 'versions' && <VersionsTab doc={doc} onDownload={download} onRescan={(v) => run(() => documentsApi.rescan(id, v.id), 'Tarama kuyruğa alındı', `v${v.versionNo} yeniden taranacak.`)} onCompare={compareWithPrevious} onView={(v) => { setViewVersionId(v.id); setTab('content'); }} />}
+                {tab === 'content' && <ContentTab doc={doc} versionId={viewVersionId ?? doc.currentVersion?.id ?? ''} onVersion={setViewVersionId} onDownload={can.download ? download : undefined} />}
                 {tab === 'access' && <AccessTab doc={doc} busy={busy}
                     onGrant={(body) => run(() => documentsApi.grantAccess(id, body), 'Paylaşıldı', 'Erişim eklendi.')}
                     onRevoke={(gid) => run(() => documentsApi.revokeAccess(id, gid), 'Kaldırıldı', 'Erişim kaldırıldı.')} />}
@@ -238,7 +241,7 @@ function GeneralTab({ doc }: { doc: DocDetail }) {
     );
 }
 
-function VersionsTab({ doc, onDownload, onRescan, onCompare }: { doc: DocDetail; onDownload: (v: DocVersion) => void; onRescan: (v: DocVersion) => void; onCompare?: (prev: DocVersion, v: DocVersion) => void }) {
+function VersionsTab({ doc, onDownload, onRescan, onCompare, onView }: { doc: DocDetail; onDownload: (v: DocVersion) => void; onRescan: (v: DocVersion) => void; onCompare?: (prev: DocVersion, v: DocVersion) => void; onView: (v: DocVersion) => void }) {
     const comparable = (x?: DocVersion) => !!x && x.scanStatus === 'CLEAN' && x.extractStatus === 'DONE';
     return (
         <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
@@ -260,6 +263,7 @@ function VersionsTab({ doc, onDownload, onRescan, onCompare }: { doc: DocDetail;
                             <td className="px-3 py-2 text-xs max-w-[200px] truncate" title={v.changeNote ?? ''}>{v.changeNote || '—'}</td>
                             <td className="px-3 py-2 text-right whitespace-nowrap">
                                 {onCompare && comparable(v) && comparable(doc.versions[i + 1]) && <Button size="sm" variant="ghost" onClick={() => onCompare(doc.versions[i + 1], v)}>v{doc.versions[i + 1].versionNo} ile karşılaştır</Button>}
+                                {v.usable && <Button size="sm" variant="ghost" onClick={() => onView(v)}>Görüntüle</Button>}
                                 {doc.can.download && v.usable && <Button size="sm" variant="outline" onClick={() => onDownload(v)}>İndir</Button>}
                                 {doc.can.rescan && (v.scanStatus === 'ERROR' || v.scanStatus === 'PENDING') && <Button size="sm" variant="ghost" onClick={() => onRescan(v)}>Yeniden Tara</Button>}
                             </td>
@@ -271,25 +275,41 @@ function VersionsTab({ doc, onDownload, onRescan, onCompare }: { doc: DocDetail;
     );
 }
 
-function ContentTab({ doc }: { doc: DocDetail }) {
-    const [versionId, setVersionId] = useState(doc.currentVersion?.id ?? '');
+function ContentTab({ doc, versionId, onVersion, onDownload }: { doc: DocDetail; versionId: string; onVersion: (id: string) => void; onDownload?: (v: DocVersion) => void }) {
+    const [mode, setMode] = useState<'document' | 'text'>('document');
     const [content, setContent] = useState<DocContent | null>(null);
     const [loading, setLoading] = useState(false);
     const [err, setErr] = useState<string | null>(null);
     const v = doc.versions.find(x => x.id === versionId);
     const status = v ? `${v.scanStatus}/${v.extractStatus}` : '';
     useEffect(() => {
-        if (!versionId) return;
+        if (!versionId || mode !== 'text') return;
         setLoading(true); setErr(null);
         documentsApi.content(doc.id, versionId).then(setContent).catch(e => setErr(e instanceof Error ? e.message : 'İçerik yüklenemedi')).finally(() => setLoading(false));
-    }, [doc.id, versionId, status]);
+    }, [doc.id, versionId, status, mode]);
 
+    if (!v) return <p className="text-sm text-slate-600">Bu dokümanda henüz sürüm yok.</p>;
     return (
         <div className="space-y-3">
-            <div className="w-60"><Select label="Sürüm" options={doc.versions.map(x => ({ value: x.id, label: `v${x.versionNo} — ${x.fileName}` }))} value={versionId} onChange={e => setVersionId(e.target.value)} /></div>
-            {loading && <LoadingState compact message="İçerik yükleniyor…" />}
-            {err && <p role="alert" className="text-sm text-red-600">{err}</p>}
-            {content && !loading && (
+            <div className="flex flex-wrap items-end gap-3">
+                <div className="w-72"><Select label="Sürüm" options={doc.versions.map(x => ({ value: x.id, label: `v${x.versionNo} — ${x.fileName}` }))} value={versionId} onChange={e => onVersion(e.target.value)} /></div>
+                <div role="tablist" aria-label="Görünüm" className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-sm">
+                    {([['document', 'Belge görünümü'], ['text', 'Metin bölümleri']] as const).map(([k, label]) => (
+                        <button key={k} type="button" role="tab" aria-selected={mode === k} onClick={() => setMode(k)}
+                            className={`rounded-md px-3 py-1.5 ${mode === k ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-50'}`}>{label}</button>
+                    ))}
+                </div>
+                {onDownload && v.usable && <Button size="sm" variant="outline" onClick={() => onDownload(v)}>İndir</Button>}
+            </div>
+            {mode === 'document' ? (
+                !v.usable
+                    ? <p className="text-sm text-slate-600">{v.scanStatus === 'INFECTED' ? 'Bu sürüm zararlı içerik nedeniyle karantinada; görüntülenemez.' : v.scanStatus === 'CLEAN' ? 'Sürüm hazırlanıyor…' : 'Bu sürüm virüs taramasından temiz geçmeden görüntülenemez.'}</p>
+                    : <DocumentViewer key={v.id} docId={doc.id} versionId={v.id} onDownload={onDownload ? () => onDownload(v) : undefined} onTextView={() => setMode('text')} />
+            ) : (
+                <>
+                {loading && <LoadingState compact message="İçerik yükleniyor…" />}
+                {err && <p role="alert" className="text-sm text-red-600">{err}</p>}
+                {content && !loading && (
                 content.scanStatus !== 'CLEAN' ? <p className="text-sm text-slate-600">Bu sürüm virüs taramasından temiz geçmediği için içeriği gösterilmez.</p>
                     : content.extractStatus === 'PENDING' ? <p className="text-sm text-slate-600">Metin çıkarılıyor…</p>
                         : !content.chunks.length ? <p className="text-sm text-slate-600">{content.extractError || 'Bu sürümden metin çıkarılamadı.'}</p>
@@ -307,6 +327,8 @@ function ContentTab({ doc }: { doc: DocDetail }) {
                                     ))}
                                 </div>
                             )
+            )}
+                </>
             )}
         </div>
     );

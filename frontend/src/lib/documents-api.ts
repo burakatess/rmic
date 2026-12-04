@@ -49,6 +49,20 @@ export interface DocMeta {
 
 export interface DocChunk { seq: number; sectionPath: string | null; heading: string | null; page: number | null; text: string }
 export interface DocContent { id: string; versionNo: number; scanStatus: ScanStatus; extractStatus: ExtractStatus; extractError: string | null; chunks: DocChunk[] }
+/** Uygulama içi biçimli görünüm (backend `extraction/doc-preview.ts`). İçerik düz metindir; React metin düğümü olarak basılır. */
+export interface PreviewRun { t: string; b?: true; i?: true; u?: true; s?: true }
+export interface PreviewPara { type: 'p'; runs: PreviewRun[]; heading?: number; list?: { level: number; ordered: boolean }; align?: 'center' | 'right' | 'justify' }
+export interface PreviewCell { paras: PreviewPara[]; colSpan?: number }
+export interface PreviewTable { type: 'table'; rows: PreviewCell[][] }
+export type PreviewBlock = PreviewPara | PreviewTable;
+export interface PreviewSheet { name: string; hidden?: true; rows: string[][]; rowNumbers: number[]; truncatedRows: boolean; truncatedCols: boolean }
+export type DocPreview =
+    | { kind: 'pdf'; pageCount: number | null }
+    | { kind: 'docx'; blocks: PreviewBlock[]; truncated: boolean }
+    | { kind: 'sheet'; sheets: PreviewSheet[]; truncated: boolean }
+    | { kind: 'slides'; slides: { no: number; title: string | null; lines: string[] }[] }
+    | { kind: 'text'; format: 'txt' | 'md'; blocks: { text: string; heading?: number; list?: boolean }[]; truncated: boolean };
+export interface DocPreviewResponse { versionId: string; versionNo: number; fileName: string; canOpenOriginal: boolean; preview: DocPreview }
 export interface DocHistoryEntry { id: string; action: string; at: string; actorType: string; user: { id: string; name: string } | null; versionNo: number | null; details: Record<string, unknown> | null; before: Record<string, unknown> | null }
 export interface DocListQuery { q?: string; status?: DocStatus; classification?: DocClassification; docType?: DocType; sort?: string; page?: number; pageSize?: number }
 
@@ -108,6 +122,12 @@ export const documentsApi = {
     grantAccess: (id: string, body: { userId?: string; directorateId?: string; canEdit?: boolean }) => api.request<DocDetail>(`/documents/${id}/access`, { method: 'POST', body }),
     revokeAccess: (id: string, accessId: string) => api.request<DocDetail>(`/documents/${id}/access/${accessId}`, { method: 'DELETE' }),
     content: (id: string, versionId: string) => api.request<DocContent>(`/documents/${id}/versions/${versionId}/content`),
+    preview: (id: string, versionId: string) => api.request<DocPreviewResponse>(`/documents/${id}/versions/${versionId}/preview`),
+    /** PDF baytları (indirme izni). Tür sunucu başlığından değil, burada sabitlenir. */
+    previewPdf: async (id: string, versionId: string) => {
+        const { blob } = await api.downloadBlob(`/documents/${id}/versions/${versionId}/preview/file`);
+        return new Blob([blob], { type: 'application/pdf' });
+    },
     history: (id: string) => api.request<DocHistoryEntry[]>(`/documents/${id}/history`),
 };
 

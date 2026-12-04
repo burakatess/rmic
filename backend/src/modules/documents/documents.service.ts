@@ -1,11 +1,12 @@
-import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { DocumentClassification, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma';
 import { formatRecordId, nextCounterValue } from '../../common/util/sequential-id';
 import { matchesPermission } from '../../common/util/permission-match';
 import { DocActor, CLASSIFICATION_LABELS, canUseClassification, documentEditWhere, documentViewWhere, allowedClassifications } from './document-access';
 import { CreateDocumentDto, ListDocumentsQueryDto, UpdateDocumentDto } from './dto/document.dto';
-import { DEFAULT_INSPECT_LIMITS, inspectFile, InspectOk } from './security/file-inspector';
+import { DEFAULT_INSPECT_LIMITS, inspectFile, InspectOk, SUPPORTED_EXTENSIONS } from './security/file-inspector';
+import { buildPreview, type DocPreview } from './extraction/doc-preview';
 import { STORAGE_PROVIDER } from './storage/storage.provider';
 import type { StorageProvider } from './storage/storage.provider';
 import { DocJobsService } from './jobs/doc-jobs.service';
@@ -325,14 +326,56 @@ export class DocumentsService {
     /** İndirme: yalnız temiz bölgedeki dosya. Her indirme salt olay olarak loglanır (iş verisi değiştirmez). */
     async download(user: RequestUser, id: string, versionId: string, meta: { ip?: string; userAgent?: string }) {
         const a = await this.actor(user);
-        const v = await this.prisma.documentVersion.findFirst({ where: { id: versionId, documentId: id, document: documentViewWhere(a) } });
-        if (!v) throw new NotFoundException('Sürüm bulunamadı');
-        if (v.scanStatus !== 'CLEAN' || v.storageZone !== 'CLEAN') {
-            throw new ConflictException(v.scanStatus === 'INFECTED' ? 'Dosya zararlı içerik nedeniyle karantinada; indirilemez' : 'Dosya henüz virüs taramasından geçmedi; indirilemez');
-        }
+        const v = await this.cleanVersion(a, id, versionId, 'indirilemez');
         const data = await this.storage.get('CLEAN', v.storageKey);
         await this.prisma.auditLog.create({ data: { userId: a.userId, action: 'DOCUMENT_DOWNLOAD', entityType: 'DocumentVersion', entityId: v.id, actorType: 'USER', ipAddress: meta.ip ?? null, userAgent: meta.userAgent?.slice(0, 300) ?? null, newValue: { documentId: id, versionNo: v.versionNo, sha256: v.sha256 } } });
         return { data, fileName: v.fileName, mimeType: v.mimeType };
+    }
+
+    private async cleanVersion(a: DocActor, id: string, versionId: string, verb: string) {
+        const v = await this.prisma.documentVersion.findFirst({ where: { id: versionId, documentId: id, document: documentViewWhere(a) } });
+        if (!v) throw new NotFoundException('Sürüm bulunamadı');
+        if (v.scanStatus !== 'CLEAN' || v.storageZone !== 'CLEAN') {
+            throw new ConflictException(v.scanStatus === 'INFECTED' ? `Dosya zararlı içerik nedeniyle karantinada; ${verb}` : `Dosya henüz virüs taramasından geçmedi; ${verb}`);
+        }
+        return v;
+    }
+
+    /**
+     * Uygulama içi görünüm (biçimli). Word/Excel/PowerPoint/metin yapısal JSON olarak döner;
+     * içerik metin görünümüyle aynı olduğundan `document:view` yeter. PDF'in kendisi (bayt) ayrı uçtan,
+     * indirme izniyle gelir — burada yalnız `canOpenOriginal` bildirilir. Her içerik gösterimi loglanır.
+     */
+    async preview(user: RequestUser, id: string, versionId: string, meta: { ip?: string; userAgent?: string }) {
+        const a = await this.actor(user);
+        const v = await this.cleanVersion(a, id, versionId, 'görüntülenemez');
+        const spec = SUPPORTED_EXTENSIONS[v.extension];
+        if (!spec) throw new BadRequestException('Bu dosya türü uygulama içinde görüntülenemez');
+        const canOpenOriginal = matchesPermission(a.permissions, 'document:download');
+        let preview: DocPreview;
+        if (spec.kind === 'pdf') {
+            preview = { kind: 'pdf', pageCount: v.pageCount };
+        } else {
+            const data = await this.storage.get('CLEAN', v.storageKey);
+            try {
+                preview = await buildPreview(data, spec.kind);
+            } catch (e) {
+                this.logger.warn(`Görünüm üretilemedi (${v.id}): ${(e as Error).message}`);
+                throw new UnprocessableEntityException('Dosya uygulama içinde görüntülenemedi; metin görünümünü kullanabilir veya dosyayı indirebilirsiniz');
+            }
+            await this.prisma.auditLog.create({ data: { userId: a.userId, action: 'DOCUMENT_PREVIEW', entityType: 'DocumentVersion', entityId: v.id, actorType: 'USER', ipAddress: meta.ip ?? null, userAgent: meta.userAgent?.slice(0, 300) ?? null, newValue: { documentId: id, versionNo: v.versionNo, format: spec.kind } } });
+        }
+        return { versionId: v.id, versionNo: v.versionNo, fileName: v.fileName, canOpenOriginal, preview };
+    }
+
+    /** PDF'in tarayıcı görüntüleyicisinde açılması (yalnız PDF; indirme izni; DOCUMENT_PREVIEW loglanır). */
+    async previewFile(user: RequestUser, id: string, versionId: string, meta: { ip?: string; userAgent?: string }) {
+        const a = await this.actor(user);
+        const v = await this.cleanVersion(a, id, versionId, 'görüntülenemez');
+        if (SUPPORTED_EXTENSIONS[v.extension]?.kind !== 'pdf') throw new BadRequestException('Tarayıcı görüntüleyicisi yalnız PDF için kullanılır');
+        const data = await this.storage.get('CLEAN', v.storageKey);
+        await this.prisma.auditLog.create({ data: { userId: a.userId, action: 'DOCUMENT_PREVIEW', entityType: 'DocumentVersion', entityId: v.id, actorType: 'USER', ipAddress: meta.ip ?? null, userAgent: meta.userAgent?.slice(0, 300) ?? null, newValue: { documentId: id, versionNo: v.versionNo, format: 'pdf' } } });
+        return { data, fileName: v.fileName };
     }
 
     async meta(user: RequestUser) {
