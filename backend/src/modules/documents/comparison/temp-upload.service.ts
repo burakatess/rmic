@@ -180,6 +180,8 @@ export class TempUploadService implements OnModuleInit, OnModuleDestroy {
             if (compIds.length) {
                 purgedChanges = (await tx.docComparisonChange.deleteMany({ where: { comparisonId: { in: compIds } } })).count;
                 await tx.docComparison.updateMany({ where: { id: { in: compIds }, contentPurgedAt: null }, data: { contentPurgedAt: new Date() } });
+                // AI özeti de içerikten alıntı içerebilir → birlikte silinir (sayılar kalır).
+                await tx.docComparisonAiRun.updateMany({ where: { comparisonId: { in: compIds } }, data: { summary: null } });
                 await tx.docComparison.updateMany({
                     where: { id: { in: compIds }, status: { in: ['QUEUED', 'RUNNING'] } },
                     data: { status: 'FAILED', error: 'Geçici dosya karşılaştırma tamamlanmadan silindi', finishedAt: new Date() },

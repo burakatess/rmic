@@ -73,6 +73,7 @@ model User {
   docTempUploads        DocTempUpload[]          @relation("DocTempUploadCreatedBy")
   docComparisons        DocComparison[]          @relation("DocComparisonCreatedBy")
   reviewedDocChanges    DocComparisonChange[]    @relation("DocChangeReviewedBy")
+  docAiRuns             DocComparisonAiRun[]     @relation("DocAiRunCreatedBy")
   performedSimTransfers RiskSimulationTransfer[] @relation("RiskSimTransferPerformedBy")
 
   directorateMemberships        DirectorateMembership[] @relation("DirectorateMembershipUser")
@@ -3963,6 +3964,7 @@ model DocComparison {
   finishedAt      DateTime?
 
   changes DocComparisonChange[]
+  aiRuns  DocComparisonAiRun[]
 
   @@index([createdById, createdAt])
   @@index([sourceTempId])
@@ -3970,29 +3972,72 @@ model DocComparison {
 }
 
 model DocComparisonChange {
-  id            String          @id @default(cuid())
-  comparison    DocComparison   @relation(fields: [comparisonId], references: [id], onDelete: Cascade)
-  comparisonId  String
-  seq           Int
-  kind          DocChangeKind
-  sourcePath    String?
-  sourceHeading String?
-  sourceText    String?         @db.Text
-  targetPath    String?
-  targetHeading String?
-  targetText    String?         @db.Text // UNCHANGED/MOVED'da yalnız hedef metni saklanır
-  similarity    Float?
-  ops           Json? // kelime farkı [{op,text}]
-  signals       String[]
-  signalDetail  Json?
-  review        DocChangeReview @default(OPEN)
-  reviewNote    String?
-  reviewedBy    User?           @relation("DocChangeReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
-  reviewedById  String?
-  reviewedAt    DateTime?
+  id              String              @id @default(cuid())
+  comparison      DocComparison       @relation(fields: [comparisonId], references: [id], onDelete: Cascade)
+  comparisonId    String
+  seq             Int
+  kind            DocChangeKind
+  sourcePath      String?
+  sourceHeading   String?
+  sourceText      String?             @db.Text
+  targetPath      String?
+  targetHeading   String?
+  targetText      String?             @db.Text // UNCHANGED/MOVED'da yalnız hedef metni saklanır
+  similarity      Float?
+  ops             Json? // kelime farkı [{op,text}]
+  signals         String[]
+  signalDetail    Json?
+  review          DocChangeReview     @default(OPEN)
+  reviewNote      String?
+  reviewedBy      User?               @relation("DocChangeReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedById    String?
+  reviewedAt      DateTime?
+  /// Aşama 4 — AI yorumu (öneri; deterministik alanları ve değerlendirmeyi değiştirmez).
+  aiRun           DocComparisonAiRun? @relation(fields: [aiRunId], references: [id], onDelete: SetNull)
+  aiRunId         String?
+  aiSeverity      String? // LOW | MEDIUM | HIGH
+  aiCategory      String?
+  aiExplanation   String?             @db.Text
+  aiQuote         String?
+  aiQuoteVerified Boolean?
 
   @@unique([comparisonId, seq])
   @@index([comparisonId, kind])
+}
+
+enum DocAiRunStatus {
+  QUEUED
+  RUNNING
+  DONE
+  FAILED
+}
+
+/// Karşılaştırmanın AI analizi çalıştırması. Gönderilen içerik SAKLANMAZ; yalnız sayılar
+/// (değişiklik, karakter, maskelenen kişisel veri), model ve harici olup olmadığı tutulur.
+model DocComparisonAiRun {
+  id             String         @id @default(cuid())
+  comparison     DocComparison  @relation(fields: [comparisonId], references: [id], onDelete: Cascade)
+  comparisonId   String
+  createdBy      User           @relation("DocAiRunCreatedBy", fields: [createdById], references: [id])
+  createdById    String
+  status         DocAiRunStatus @default(QUEUED)
+  model          String?
+  external       Boolean
+  sentChanges    Int            @default(0)
+  skippedChanges Int            @default(0)
+  sentChars      Int            @default(0)
+  maskedCounts   Json?
+  tokensIn       Int?
+  tokensOut      Int?
+  rejected       Int            @default(0)
+  summary        String?        @db.Text
+  error          String?
+  createdAt      DateTime       @default(now())
+  finishedAt     DateTime?
+
+  changes DocComparisonChange[]
+
+  @@index([comparisonId, createdAt])
 }
 
 model DocSetting {

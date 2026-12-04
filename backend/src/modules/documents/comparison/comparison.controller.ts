@@ -6,6 +6,7 @@ import { CurrentUser, RequirePermissions } from '../../../common/decorators';
 import type { RequestUser, UploadedDoc } from '../documents.service';
 import { TempUploadService } from './temp-upload.service';
 import { ComparisonService } from './comparison.service';
+import { ComparisonAiService } from './ai/comparison-ai.service';
 import { CreateComparisonDto, CreateTempUploadDto, ListComparisonsQueryDto, ReviewChangeDto } from './comparison.dto';
 
 const HARD_MAX_BYTES = 50 * 1024 * 1024;
@@ -50,7 +51,7 @@ export class TempUploadsController {
 @Controller('document-comparisons')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class ComparisonsController {
-    constructor(private readonly comparisons: ComparisonService) { }
+    constructor(private readonly comparisons: ComparisonService, private readonly ai: ComparisonAiService) { }
 
     @Post()
     @RequirePermissions('document:compare')
@@ -68,6 +69,20 @@ export class ComparisonsController {
     @RequirePermissions('document:compare')
     get(@CurrentUser() user: RequestUser, @Param('id') id: string) {
         return this.comparisons.get(user, id);
+    }
+
+    /** AI analizi durumu: başlatılabilir mi (politika + yetki), neden değil, son çalıştırma. */
+    @Get(':id/ai')
+    @RequirePermissions('document:compare')
+    aiStatus(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+        return this.ai.status(user, id);
+    }
+
+    /** AI analizi başlat (Gizli/Çok Gizli hiçbir zaman; harici modele yalnız izinli sınıflar, maskeleme ile). */
+    @Post(':id/ai')
+    @RequirePermissions('document:compare', 'document:compare:ai')
+    aiRequest(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+        return this.ai.request(user, id);
     }
 
     @Patch(':id/changes/:changeId')

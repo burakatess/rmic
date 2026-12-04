@@ -3,12 +3,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { PageShell, PageHeader, Button, StatusBadge, Input } from '@/components/ui';
+import { PageShell, PageHeader, Button, StatusBadge, Input, Modal } from '@/components/ui';
 import { useToast } from '@/components/ui/Toast';
-import { PermissionGate } from '@/components/auth';
+import { PermissionGate, useAuth } from '@/components/auth';
 import {
-    comparisonsApi, CHANGE_KIND_LABEL, CHANGE_KIND_VARIANT, CLASS_VARIANT, COMPARE_STATUS_VARIANT, REVIEW_LABEL, SIGNAL_DETAIL_KEY, SIGNAL_LABEL, personName,
-    type ChangeKind, type ChangeReview, type ChangeSignal, type ComparisonChange, type ComparisonDetail, type DiffOp,
+    comparisonsApi, AI_CATEGORY_LABEL, AI_SEVERITY_LABEL, AI_SEVERITY_VARIANT, PII_LABEL, CHANGE_KIND_LABEL, CHANGE_KIND_VARIANT, CLASS_VARIANT, COMPARE_STATUS_VARIANT, REVIEW_LABEL, SIGNAL_DETAIL_KEY, SIGNAL_LABEL, personName,
+    type AiSeverity, type AiStatus, type ChangeKind, type ChangeReview, type ChangeSignal, type ComparisonChange, type ComparisonDetail, type DiffOp,
 } from '@/lib/documents-api';
 
 const fmtDateTime = (d?: string | null) => (d ? new Date(d).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' }) : '—');
@@ -39,12 +39,16 @@ function ComparisonResult() {
     const [kindFilter, setKindFilter] = useState<ChangeKind | ''>('');
     const [signalFilter, setSignalFilter] = useState<ChangeSignal | ''>('');
     const [reviewFilter, setReviewFilter] = useState<ChangeReview | ''>('');
+    const [aiFilter, setAiFilter] = useState<AiSeverity | ''>('');
+    const [ai, setAi] = useState<AiStatus | null>(null);
 
     const load = useCallback(async () => {
-        try { setData(await comparisonsApi.get(id)); setLoadError(null); } catch (e) { setLoadError(e instanceof Error ? e.message : 'Karşılaştırma yüklenemedi'); }
+        try { setData(await comparisonsApi.get(id)); setLoadError(null); } catch (e) { setLoadError(e instanceof Error ? e.message : 'Karşılaştırma yüklenemedi'); return; }
+        try { setAi(await comparisonsApi.aiStatus(id)); } catch { setAi(null); }
     }, [id]);
     useEffect(() => { load(); }, [load]);
-    const running = data?.status === 'QUEUED' || data?.status === 'RUNNING';
+    const aiRunning = ai?.latestRun?.status === 'QUEUED' || ai?.latestRun?.status === 'RUNNING';
+    const running = data?.status === 'QUEUED' || data?.status === 'RUNNING' || aiRunning;
     useEffect(() => {
         if (!running) return;
         const t = setInterval(load, 3000);
@@ -55,7 +59,13 @@ function ComparisonResult() {
         (showUnchanged || c.kind !== 'UNCHANGED' || kindFilter === 'UNCHANGED')
         && (!kindFilter || c.kind === kindFilter)
         && (!signalFilter || c.signals.includes(signalFilter))
-        && (!reviewFilter || c.review === reviewFilter)), [data, showUnchanged, kindFilter, signalFilter, reviewFilter]);
+        && (!reviewFilter || c.review === reviewFilter)
+        && (!aiFilter || c.aiSeverity === aiFilter)), [data, showUnchanged, kindFilter, signalFilter, reviewFilter, aiFilter]);
+    const aiCounts = useMemo(() => {
+        const n: Partial<Record<AiSeverity, number>> = {};
+        for (const c of data?.changes ?? []) if (c.aiSeverity) n[c.aiSeverity] = (n[c.aiSeverity] ?? 0) + 1;
+        return n;
+    }, [data]);
 
     const patchChange = (changeId: string, patch: Partial<ComparisonChange>) =>
         setData(d => d && ({ ...d, changes: d.changes.map(c => (c.id === changeId ? { ...c, ...patch } : c)) }));
@@ -94,7 +104,7 @@ function ComparisonResult() {
                 </div>
             </div>
 
-            {running && <div role="status" className="mb-4 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">Karşılaştırma {data.status === 'QUEUED' ? 'sırada' : 'çalışıyor'}. Geçici dosya varsa önce virüs taraması ve metin çıkarma tamamlanır; sayfa kendiliğinden yenilenir.</div>}
+            {(data.status === 'QUEUED' || data.status === 'RUNNING') && <div role="status" className="mb-4 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">Karşılaştırma {data.status === 'QUEUED' ? 'sırada' : 'çalışıyor'}. Geçici dosya varsa önce virüs taraması ve metin çıkarma tamamlanır; sayfa kendiliğinden yenilenir.</div>}
             {data.status === 'FAILED' && <div role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"><strong>Karşılaştırma tamamlanamadı.</strong> {data.error}</div>}
             {data.contentPurgedAt && <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">Geçici dosyanın saklama süresi doldu ({fmtDateTime(data.contentPurgedAt)}): dosya ve bölüm metinleri silindi. Özet sayılar korunuyor; ayrıntı için dosyayı yeniden yükleyip karşılaştırın.</div>}
 
@@ -115,6 +125,8 @@ function ComparisonResult() {
                 </>
             )}
 
+            {data.status === 'DONE' && ai && <AiPanel comparisonId={data.id} status={ai} onStarted={load} />}
+
             {data.status === 'DONE' && !data.contentPurgedAt && (
                 <>
                     <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -130,6 +142,12 @@ function ComparisonResult() {
                             <button key={k} type="button" aria-pressed={signalFilter === k} onClick={() => setSignalFilter(f => (f === k ? '' : k))}
                                 className={`rounded-full border px-2.5 py-1 text-xs ${signalFilter === k ? 'border-violet-400 bg-violet-50 text-violet-800' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
                                 {SIGNAL_LABEL[k]} ({s?.signals?.[k]})
+                            </button>
+                        ))}
+                        {(['HIGH', 'MEDIUM', 'LOW'] as AiSeverity[]).filter(k => aiCounts[k]).map(k => (
+                            <button key={k} type="button" aria-pressed={aiFilter === k} onClick={() => setAiFilter(f => (f === k ? '' : k))}
+                                className={`rounded-full border px-2.5 py-1 text-xs ${aiFilter === k ? 'border-indigo-400 bg-indigo-50 text-indigo-800' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
+                                AI: {AI_SEVERITY_LABEL[k]} ({aiCounts[k]})
                             </button>
                         ))}
                         <select aria-label="Değerlendirme filtresi" value={reviewFilter} onChange={e => setReviewFilter(e.target.value as ChangeReview | '')}
@@ -256,6 +274,24 @@ function ChangeCard({ comparisonId, change: c, view, onPatched }: { comparisonId
                     </dl>
                 )}
             </div>
+            {c.aiSeverity && (
+                <div className="mx-4 mb-3 rounded-lg border border-indigo-100 bg-indigo-50/60 px-3 py-2 text-xs">
+                    <div className="mb-1 flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-indigo-900">Yapay zekâ önerisi</span>
+                        <StatusBadge size="sm" variant={AI_SEVERITY_VARIANT[c.aiSeverity]}>{AI_SEVERITY_LABEL[c.aiSeverity]}</StatusBadge>
+                        {c.aiCategory && <span className="text-indigo-800">{AI_CATEGORY_LABEL[c.aiCategory] ?? c.aiCategory}</span>}
+                    </div>
+                    <p className="text-slate-700">{c.aiExplanation}</p>
+                    {c.aiQuote && (
+                        <p className="mt-1 text-slate-500">
+                            Dayanak: “{c.aiQuote}”{' '}
+                            {c.aiQuoteVerified
+                                ? <span className="text-emerald-700">(metinde bulundu)</span>
+                                : <span className="font-medium text-amber-700">(alıntı metinde bulunamadı — yorumu dikkatle doğrulayın)</span>}
+                        </p>
+                    )}
+                </div>
+            )}
             {c.kind !== 'UNCHANGED' && (
                 <footer className="flex flex-wrap items-end gap-2 border-t border-slate-100 px-4 py-2">
                     <div className="min-w-[220px] flex-1"><Input aria-label="Değerlendirme notu" placeholder="Not (isteğe bağlı)" value={note} onChange={e => setNote(e.target.value)} maxLength={1000} disabled={busy} /></div>
@@ -266,5 +302,67 @@ function ChangeCard({ comparisonId, change: c, view, onPatched }: { comparisonId
                 </footer>
             )}
         </article>
+    );
+}
+
+function AiPanel({ comparisonId, status, onStarted }: { comparisonId: string; status: AiStatus; onStarted: () => void }) {
+    const { hasPermission } = useAuth();
+    const { error: showError } = useToast();
+    const [confirm, setConfirm] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const run = status.latestRun;
+    const active = run?.status === 'QUEUED' || run?.status === 'RUNNING';
+    if (!hasPermission('document:compare:ai') && !run) return null;
+
+    const start = async () => {
+        setBusy(true);
+        try { await comparisonsApi.aiRequest(comparisonId); setConfirm(false); onStarted(); } catch (e) { showError('Analiz başlatılamadı', e instanceof Error ? e.message : 'Beklenmeyen hata'); } finally { setBusy(false); }
+    };
+    const masked = run?.maskedCounts ? Object.entries(run.maskedCounts).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${PII_LABEL[k] ?? k}`).join(', ') : '';
+
+    return (
+        <section aria-label="Yapay zekâ analizi" className="mb-4 rounded-xl border border-indigo-200 bg-white p-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                    <h2 className="text-sm font-semibold text-slate-800">Yapay zekâ analizi <span className="font-normal text-slate-500">(isteğe bağlı, öneri niteliğinde)</span></h2>
+                    <p className="mt-0.5 text-xs text-slate-500">Deterministik sonuç değişmez; model yalnız değişen bölümler için önem ve kısa açıklama önerir.</p>
+                </div>
+                {hasPermission('document:compare:ai') && (
+                    <Button size="sm" variant={run?.status === 'DONE' ? 'outline' : 'primary'} disabled={!status.allowed || active} loading={active}
+                        onClick={() => setConfirm(true)}>
+                        {active ? 'Analiz sürüyor' : run?.status === 'DONE' ? 'Yeniden analiz et' : 'Analizi başlat'}
+                    </Button>
+                )}
+            </div>
+            {!status.allowed && status.reason && !active && <p className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800">{status.reason}</p>}
+            {run?.status === 'FAILED' && <p role="alert" className="mt-2 rounded-md bg-red-50 px-3 py-2 text-xs text-red-800"><strong>Son analiz tamamlanamadı:</strong> {run.error}. Deterministik sonuç geçerlidir.</p>}
+            {run?.status === 'DONE' && (
+                <div className="mt-3 space-y-2">
+                    {run.summary && <p className="rounded-lg bg-indigo-50/60 px-3 py-2 text-sm text-slate-800">{run.summary}</p>}
+                    <p className="text-xs text-slate-500">
+                        Model: {run.model ?? '—'} ({run.external ? 'harici servis' : 'kurum içi'}) · {run.sentChanges} değişiklik gönderildi
+                        {run.skippedChanges ? ` · ${run.skippedChanges} değişiklik boyut sınırı nedeniyle gönderilmedi` : ''}
+                        {masked ? ` · maskelenen: ${masked}` : ''}
+                        {run.rejected ? ` · ${run.rejected} geçersiz model kaydı atıldı` : ''}
+                        {' '}· {personName(run.createdBy)}, {fmtDateTime(run.finishedAt)}
+                    </p>
+                    <p className="text-xs text-slate-500">Yapay zekâ yanılabilir: her öneriyi kaynak metinle doğrulayın. Dayanağı metinde bulunamayan öneriler ayrıca işaretlenir.</p>
+                </div>
+            )}
+            {confirm && (
+                <Modal open onClose={() => !busy && setConfirm(false)} title="Yapay zekâ analizini başlat"
+                    footer={<div className="flex justify-end gap-2">
+                        <Button size="sm" variant="outline" onClick={() => setConfirm(false)} disabled={busy}>Vazgeç</Button>
+                        <Button size="sm" variant="primary" onClick={start} loading={busy}>Gönder ve analiz et</Button>
+                    </div>}>
+                    <ul className="list-disc space-y-1.5 pl-5 text-sm text-slate-700">
+                        <li>Değişen, eklenen ve silinen bölümlerin metni <strong>{status.external ? 'harici yapay zekâ servisine' : 'kurum içi yapay zekâ modeline'}</strong> gönderilir{status.model ? ` (${status.model})` : ''}. Değişmeyen bölümler gönderilmez.</li>
+                        <li>TCKN, IBAN, kart numarası, e-posta ve telefon numarası gönderimden önce maskelenir. <strong>Ad-soyad gibi serbest metin kişisel veriler otomatik maskelenemez.</strong></li>
+                        <li>Gönderim (ne kadar, hangi modele) denetim kaydına yazılır; içerik kayda yazılmaz.</li>
+                        <li>Sonuç yalnız öneridir; hiçbir kayıt otomatik değişmez.</li>
+                    </ul>
+                </Modal>
+            )}
+        </section>
     );
 }
