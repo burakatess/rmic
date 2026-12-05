@@ -68,7 +68,7 @@ function EditControlForm() {
         attachment: null as File | null,
     });
 
-    // BTİK planlama nitelikleri (2026-12) — sınıflandırma, süreler, birim, geçerlilik
+    // BTİK planlama nitelikleri (2026-12) — sınıflandırma, süreler, birim
     const [planning, setPlanning] = useState<PlanningValues>({});
     // Salt-okunur özet — düzenleme burada yapılmıyor, yalnızca gösteriliyor (Madde 10).
     const [displayStatus, setDisplayStatus] = useState<'AKTIF' | 'PASIF'>('PASIF');
@@ -407,7 +407,7 @@ function EditControlForm() {
                                 <div className="col-span-2">
                                     <p className="text-xs text-slate-500">
                                         Yıllık kapsamı ve uygulama tarihlerini {' '}
-                                        <Link href={`/controls/annual-plan?controlId=${params.id}`} className="font-semibold text-emerald-600 hover:underline">Yıllık Plan</Link>{' '}
+                                        <Link href={`/controls/planning/calendar?controlId=${params.id}`} className="font-semibold text-emerald-600 hover:underline">Takvim</Link>{' '}
                                         sayfasından yönetebilirsiniz.
                                     </p>
                                 </div>
@@ -433,7 +433,7 @@ function EditControlForm() {
                         <span className="text-xl">🧮</span>
                         <div>
                             <h3 className="font-extrabold text-sm text-slate-800 uppercase tracking-wider">BÖLÜM 3B: PLANLAMA NİTELİKLERİ</h3>
-                            <p className="text-xs text-slate-400 mt-0.5">Sınıflandırma, süre, ikinci kontrolcü ihtiyacı ve geçerlilik — iş yükü ve kapasite hesaplarına girer</p>
+                            <p className="text-xs text-slate-400 mt-0.5">Sınıflandırma, süre ve ikinci kontrolcü ihtiyacı — iş yükü ve kapasite hesaplarına girer</p>
                         </div>
                     </div>
                     <div className="p-6">

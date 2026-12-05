@@ -89,6 +89,8 @@ export interface PlanningTemplateReference {
     directorates: { name: string; code: string | null; gmy: string }[];
     orgUnits: { name: string; directorate: string }[];
     team: { name: string; email: string }[];
+    /** Şablon açılır listeleri: test yürütme (birinci) / test onay (ikinci) izni olan aktif kullanıcılar. */
+    controllers?: { assignee: { name: string; email: string }[]; secondController: { name: string; email: string }[] };
     regulations: { code: string; articles: string[] }[];
     frequencies: Record<string, string>;
     natures: Record<string, string>;
@@ -139,8 +141,8 @@ function addTemplateValidation(wb: Workbook, entry: Worksheet, columns: string[]
         'Kontrol Sıklığı': Object.values(ref.frequencies),
         'Teknik Derinlik': valuesFor('DERINLIK').map(param => param.code),
         'İkinci Kontrolcü Gerekli': ['Evet', 'Hayır'],
-        'Birinci Kontrolcü': ref.team.map(user => user.email),
-        'İkinci Kontrolcü': ref.team.map(user => user.email),
+        'Birinci Kontrolcü': (ref.controllers?.assignee ?? ref.team).map(user => user.email),
+        'İkinci Kontrolcü': (ref.controllers?.secondController ?? ref.team).map(user => user.email),
     };
     for (const [title, values] of Object.entries(flatLists)) {
         if (header(title) && values.length) list(title, range(`Secenek_${nextLookupColumn}`, distinct(values)));
@@ -171,9 +173,6 @@ function addTemplateValidation(wb: Workbook, entry: Worksheet, columns: string[]
     for (const title of ['Hazırlık Süresi (Saat)', 'Uygulama Süresi (Saat)', 'Değerlendirme Süresi (Saat)', 'İkinci Kontrolcü Süresi (Saat)']) {
         apply(title, { type: 'decimal', operator: 'greaterThanOrEqual', formulae: [0], error: 'Sıfır veya pozitif bir saat değeri girin.' });
     }
-    for (const title of ['Geçerlilik Başlangıcı', 'Geçerlilik Bitişi']) {
-        if (header(title)) entry.getColumn(header(title)).numFmt = 'dd.mm.yyyy';
-    }
     for (const title of ['Kontrol Kodu', 'Planlanan Aylar']) {
         if (header(title)) entry.getColumn(header(title)).numFmt = '@';
     }
@@ -199,10 +198,14 @@ export async function downloadTemplate(kind: 'CONTROL_INVENTORY' | 'ANNUAL_PLAN'
     });
     cols.forEach((c, i) => { const f = byTpl.get(c); if (f) entry.getCell(1, i + 1).note = `${f.description}\nZorunlu: ${f.required}. Kabul edilen: ${f.values}. Örnek: ${f.example}`; });
     addAoaSheet(wb, SHEETS.guide, safeRows([['Sütun', 'Açıklama', 'Zorunlu', 'Veri tipi', 'Kabul edilen değerler', 'Örnek', 'Boş bırakılırsa', 'Güncellenebilir'],
-        ...cols.map((c) => { const f = byTpl.get(c)!; return [c, f.description, f.required, f.type, f.values, f.example, f.whenEmpty, f.updatable]; }),
+        ...cols.map((c) => {
+            const f = byTpl.get(c);
+            return [c, f?.description, f?.required, f?.type, f?.values, f?.example, f?.whenEmpty, f?.updatable];
+        }),
         [], ['Kurallar'], [kind === 'CONTROL_INVENTORY'
             ? '• EKLE işlemi için Kontrol Kodu boş bırakılır. GÜNCELLE işlemi için mevcut kod girilir.'
-            : '• Yıllık plan işlemlerinde mevcut Kontrol Kodu zorunludur.'], ['• Liste hücrelerini açılır menüden seçin. Önce GMY ve direktörlüğü, sonra birimi seçin. Alt alan listesini Kontrol Alanı belirler.'],
+            : '• Yıllık plan işlemlerinde mevcut Kontrol Kodu zorunludur.'],
+        ...(kind === 'CONTROL_INVENTORY' ? [['• Birinci ve İkinci Kontrolcü isteğe bağlıdır. Doluysa kontrol seçili yılın plan taslağına bu kontrolcülerle eklenir; boşsa yalnız envantere yazılır. Plan onay sürecindeyken kontrolcü girilemez.']] : []), ['• Liste hücrelerini açılır menüden seçin. Önce GMY ve direktörlüğü, sonra birimi seçin. Alt alan listesini Kontrol Alanı belirler.'],
         ['• Formül içeren hücreler reddedilir; değerleri düz metin veya sayı olarak giriniz.'],
         ['• Dosya önce doğrulanır ve ön izlenir; onay vermeden hiçbir kayıt değişmez. “Tümü ya da hiçbiri” modunda tek hata tüm aktarımı durdurur.'],
         ['• Aynı dosyayı ikinci kez yüklemek mükerrer kayıt oluşturmaz (EKLE satırları aynı tanım + direktörlük + sıklık kontrolüyle reddedilir).'],
@@ -214,7 +217,10 @@ export async function downloadTemplate(kind: 'CONTROL_INVENTORY' | 'ANNUAL_PLAN'
     p.push(['GMY', 'Kod', 'Ad'], ...ref.gmys.map(unit => ['GMY', unit.code ?? '', unit.name]), []);
     p.push(['Direktörlük', 'Kod', 'Ad', 'GMY'], ...ref.directorates.map((d: any) => ['Direktörlük', d.code ?? '', d.name, d.gmy]));
     p.push([], ['Birim', '', 'Ad', 'Direktörlük'], ...ref.orgUnits.map((u: any) => ['Birim', '', u.name, u.directorate]));
-    if (kind === 'ANNUAL_PLAN') p.push([], ['Ekip (kontrolcü e-postası)', '', 'Ad'], ...ref.team.map((t: any) => ['Ekip', t.email, t.name]));
+    if (ref.controllers) {
+        p.push([], ['Birinci Kontrolcü (e-posta)', '', 'Ad'], ...ref.controllers.assignee.map(u => ['Birinci Kontrolcü', u.email, u.name]));
+        p.push([], ['İkinci Kontrolcü (e-posta)', '', 'Ad'], ...ref.controllers.secondController.map(u => ['İkinci Kontrolcü', u.email, u.name]));
+    } else if (kind === 'ANNUAL_PLAN') p.push([], ['Ekip (kontrolcü e-postası)', '', 'Ad'], ...ref.team.map((t: any) => ['Ekip', t.email, t.name]));
     addAoaSheet(wb, SHEETS.params, safeRows(p), { widths: [26, 30, 60, 26], autoFilter: true });
     const sample = kind === 'CONTROL_INVENTORY'
         ? { 'İşlem Türü': 'EKLE', 'Kontrol Tanımı': 'Yedekleme işleri günlük olarak izlenmektedir.', 'GMY': ref.directorates[0]?.gmy ?? '', 'Direktörlük': ref.directorates[0]?.name ?? '', 'Kontrol Alanı': ref.params.find((x: any) => x.group === 'ALAN')?.name ?? '', 'Kontrol Türü': ref.params.find((x: any) => x.group === 'TUR')?.name ?? '', 'Kontrol Sıklığı': '3 Aylık', 'Teknik Derinlik': '2', 'Planlanan Aylar': '3,6,9,12', 'Kontrol Niteliği': 'Tespit edici' }

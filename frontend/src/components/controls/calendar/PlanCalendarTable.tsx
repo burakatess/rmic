@@ -56,6 +56,7 @@ export interface PlanCalendarTableProps {
     onAssign: (row: PlanRow, field: 'assigneeId' | 'secondControllerId', userId: string | null) => void;
     onMonthAssignments: (row: PlanRow) => void;
     onRetrospective: (row: PlanRow) => void;
+    onEditSettings: (row: PlanRow) => void;
     staff: StaffRow[];
     names: { dir: (id: string | null) => string; unit: (id: string | null) => string; staffName: (id: string | null) => string };
     overMonths: number[];
@@ -127,8 +128,9 @@ export function PlanCalendarTable(props: PlanCalendarTableProps) {
         const isTarget = drag?.controlId === row.controlId && drag.targets.includes(month);
         const dragRow = drag?.controlId === row.controlId;
         const planned = row.inScope && months.includes(month);
-        const test = planned ? testForMonth(row, changes[row.controlId], month) : null;
-        const moving = !!test && test.fromMonth !== month;
+        const test = planned ? testForMonth(row, changes[row.controlId], month) : row.tests?.byMonth[month];
+        const fromMonth = test && 'fromMonth' in test ? test.fromMonth as number : month;
+        const moving = !!test && fromMonth !== month;
         const locked = !!test && LOCKED_TEST_STATUSES.has(test.status);
         const movable = editable && row.inScope && isMovable(row.frequency) && !locked;
         const executions = row.counts[month - 1];
@@ -139,7 +141,7 @@ export function PlanCalendarTable(props: PlanCalendarTableProps) {
         const title = [
             `${MONTHS[month - 1]} ${year}`,
             test ? `${test.testNo} · ${TEST_STATUS_LABEL[test.status] ?? test.status}` : 'Test henüz üretilmedi',
-            moving ? `${MONTHS[test!.fromMonth - 1]} ayından taşınacak (kaydet → onay → testleri üret); test kodu korunur` : null,
+            moving ? `${MONTHS[fromMonth - 1]} ayından taşınacak (kaydet → onay → testleri üret); test kodu korunur` : null,
             executions > 1 ? `${executions} kontrol uygulaması (gerçek sıklık)` : null,
             `${n1(row.monthlyWL[month - 1])} saat`,
             locked ? 'Çalışma başladığı için taşınamaz' : movable ? 'Sürükleyerek başka aya taşıyın' : null,
@@ -155,7 +157,7 @@ export function PlanCalendarTable(props: PlanCalendarTableProps) {
                     onMove(row, drag.from, month);
                     setDrag(null); setHover(null);
                 }}>
-                {planned && (
+                {(planned || locked) && (
                     <span draggable={movable} title={title} data-testid={`chip-${row.controlCode}-${month}`}
                         onDragStart={event => {
                             event.dataTransfer.effectAllowed = 'move';
@@ -210,6 +212,9 @@ export function PlanCalendarTable(props: PlanCalendarTableProps) {
                                 </td>
                                 <td style={cellStyle(COLUMNS[2])} className={`border-b border-r border-slate-100 px-2 py-1.5 ${rowBg}`}>
                                     <div className="truncate font-medium text-slate-800" title={row.name}>{row.name}</div>
+                                    {editable && <button type="button" onClick={() => props.onEditSettings(row)}
+                                        aria-label={`${row.code} planlama bilgilerini düzenle`}
+                                        className="text-left text-[11px] text-blue-700 hover:underline">Planlama bilgileri</button>}
                                 </td>
                                 <td style={cellStyle(COLUMNS[3])} className="border-b border-slate-100 px-2 py-1.5"><div className="truncate text-slate-600" title={row.description}>{row.description || '—'}</div></td>
                                 <td style={cellStyle(COLUMNS[4])} className="border-b border-slate-100 px-2 py-1.5"><div className="truncate">{names.dir(row.directorateId)}</div></td>

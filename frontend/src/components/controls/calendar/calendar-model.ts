@@ -3,8 +3,29 @@
 import { computeMonthGroup, MONTH_LABELS_TR, REFERENCE_MONTH_INTERVAL } from '@/lib/month-group';
 import type { MonthlyRow, PlanRow, StaffRow } from '@/types/planning';
 
-/** Kaydedilmemiş satır değişikliği. months: dönemsel/arızi kontrolün yeni uygulama ayları (1-12). */
-export interface RowChange { months?: number[]; assigneeId?: string | null; secondControllerId?: string | null }
+export interface CalendarSettings {
+    frequency?: string;
+    referenceMonth?: number | null;
+    selectedMonths?: string[];
+    plannedStartDate?: string;
+    plannedEndDate?: string;
+    prepHours?: number;
+    execHours?: number;
+    evalHours?: number;
+    secondReviewHours?: number;
+}
+export type CalendarPreview = Pick<PlanRow, 'active' | 'inScope' | 'frequency' | 'freqName' | 'months' | 'testMonths' | 'annual' | 'counts'
+    | 'unit' | 'src' | 'secondRequired' | 'firstUnit' | 'unitTotal' | 'workload' | 'firstWL' | 'secondWL'
+    | 'monthlyWL' | 'monthlyFirst' | 'monthlySecond' | 'missing' | 'plannedStartDate' | 'plannedEndDate'>;
+
+/** Kaydedilmemiş satır değişikliği. months: geçerlilik dışında kalan aylar dahil tam dönem dizilimi. */
+export interface RowChange {
+    months?: number[];
+    assigneeId?: string | null;
+    secondControllerId?: string | null;
+    settings?: CalendarSettings;
+    preview?: CalendarPreview;
+}
 export type Changes = Record<string, RowChange>;
 
 /** Testi başlamış/tamamlanmış ay kutucuğu taşınamaz (spec 10.3–10.4). */
@@ -15,6 +36,7 @@ export const isMovable = (frequency: string) => frequency in REFERENCE_MONTH_INT
 
 /** Satırın test üretilecek ayları (spec 6.3): günlük/haftalık/aylık her ay bir test; dönemsel/arızi kendi ayları. */
 export function testMonths(row: PlanRow, change?: RowChange): number[] {
+    if (row.testMonths) return row.testMonths;
     if (change?.months) return [...change.months].sort((a, b) => a - b);
     if (MONTHLY_TEST_FREQUENCIES.has(row.frequency)) return row.counts.flatMap((count, index) => (count > 0 ? [index + 1] : []));
     if (row.months.length) return [...row.months].sort((a, b) => a - b);
@@ -31,7 +53,8 @@ export function testForMonth(row: PlanRow, change: RowChange | undefined, month:
     const current = testMonths(row, change);
     const index = current.indexOf(month);
     // Kaydedilmemiş ya da kaydedilip henüz üretilmemiş taşıma: n. planlı ay n. üretilmiş testi taşır.
-    const fromMonth = index >= 0 && generatedMonths.length === current.length ? generatedMonths[index] : month;
+    const frequencyChanged = change?.settings?.frequency !== undefined;
+    const fromMonth = !frequencyChanged && index >= 0 && generatedMonths.length === current.length ? generatedMonths[index] : month;
     return byMonth[fromMonth] ? { ...byMonth[fromMonth], fromMonth } : null;
 }
 
@@ -46,12 +69,13 @@ export function allowedTargets(row: PlanRow, months: number[], from: number, opt
     const window = Math.floor((from - 1) / interval);
     const today = opts.today ?? new Date();
     const firstOpen = opts.year < today.getFullYear() ? 13 : opts.year === today.getFullYear() ? today.getMonth() + 1 : 1;
-    const start = row.plannedStartDate ? new Date(row.plannedStartDate) : null;
-    const firstValid = start && start.getFullYear() === opts.year ? start.getMonth() + 1 : 1;
     const result: number[] = [];
     for (let month = window * interval + 1; month <= window * interval + interval; month++) {
         if (month === from || months.includes(month)) continue;
-        if (month < firstOpen || month < firstValid) continue;
+        const date = new Date(Date.UTC(opts.year, month, 0));
+        while ([0, 6].includes(date.getUTCDay())) date.setUTCDate(date.getUTCDate() - 1);
+        const day = date.toISOString().slice(0, 10);
+        if (month < firstOpen || (row.plannedStartDate && day < row.plannedStartDate) || (row.plannedEndDate && day > row.plannedEndDate)) continue;
         result.push(month);
     }
     return result;
@@ -70,10 +94,11 @@ export function monthsPayload(frequency: string, months: number[]): { referenceM
 /** Kaydedilmemiş değişiklikleri satıra uygular: ay kaydırması aylık uygulama/iş yükü dizilerini de kaydırır. */
 export function simulateRow(row: PlanRow, change?: RowChange): PlanRow {
     if (!change) return row;
+    row = change.preview ? { ...row, ...change.preview } : row;
     const next: PlanRow = { ...row, assigneeId: change.assigneeId !== undefined ? change.assigneeId : row.assigneeId,
         secondControllerId: change.secondControllerId !== undefined ? change.secondControllerId : row.secondControllerId };
     if (change.months) {
-        const before = testMonths(row);
+        const before = row.months.length ? row.months : testMonths(row);
         const after = [...change.months].sort((a, b) => a - b);
         const shift = (values: number[]) => {
             const out = new Array(12).fill(0);
@@ -86,6 +111,7 @@ export function simulateRow(row: PlanRow, change?: RowChange): PlanRow {
         next.monthlyFirst = shift(row.monthlyFirst);
         next.monthlySecond = shift(row.monthlySecond);
         next.months = after;
+        if (row.testMonths) next.testMonths = row.testMonths.map(month => after[before.indexOf(month)] ?? month);
     }
     return next;
 }
@@ -116,11 +142,13 @@ export function planningStatus(row: PlanRow, changed: boolean): PlanningStatus {
 
 export type GenerationStatus = 'NONE' | 'PARTIAL' | 'DONE' | 'NA';
 export function generationStatus(row: PlanRow): { status: GenerationStatus; generated: number; planned: number } {
-    const planned = row.inScope ? testMonths(row).length : 0;
+    const months = row.inScope ? testMonths(row) : [];
+    const planned = months.length;
     const generated = row.tests?.generated ?? 0;
     if (!row.inScope && generated === 0) return { status: 'NA', generated, planned };
     if (generated === 0) return { status: 'NONE', generated, planned };
-    return { status: generated >= planned ? 'DONE' : 'PARTIAL', generated, planned };
+    const covered = row.testMonths ? months.filter(month => row.tests?.byMonth[month]).length : generated;
+    return { status: covered >= planned ? 'DONE' : 'PARTIAL', generated: row.testMonths ? covered : generated, planned };
 }
 
 export interface LiveKpis {
@@ -177,8 +205,9 @@ export function changesToItems(rows: Map<string, PlanRow>, changes: Changes) {
     return Object.entries(changes).flatMap(([controlId, change]) => {
         const row = rows.get(controlId);
         if (!row) return [];
-        const item: Record<string, unknown> = { controlId, inScope: true };
-        if (change.months) Object.assign(item, { frequency: row.frequency, ...monthsPayload(row.frequency, change.months), reason: 'Takvimde ay değişikliği' });
+        const item: Record<string, unknown> = { controlId, inScope: true, ...change.settings };
+        const frequency = change.settings?.frequency ?? row.frequency;
+        if (change.months) Object.assign(item, { frequency, ...monthsPayload(frequency, change.months), reason: 'Takvimde ay değişikliği' });
         if (change.assigneeId !== undefined) item.assigneeId = change.assigneeId ?? '';
         if (change.secondControllerId !== undefined) item.secondControllerId = change.secondControllerId ?? '';
         return [item];

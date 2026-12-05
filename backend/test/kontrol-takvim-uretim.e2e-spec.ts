@@ -91,6 +91,32 @@ describe('E2E — Takvim ve kontrol testi üretimi (Aşama 1)', () => {
         expect(await prisma.annualPlanDraftItem.count({ where: { draft: { year }, appliedAt: null } })).toBe(0);
     });
 
+    it('geçerlilik ve süreyi önizler, onaydan sonra yalnız geçerlilik dışındaki bekleyen testleri kaldırır', async () => {
+        const before = await liveTests(id.monthly);
+        await prisma.controlTest.update({ where: { id: before[0].id }, data: { status: 'ONAYLANDI' } });
+        const settings = {
+            controlId: id.monthly, inScope: true, plannedStartDate: `${year}-06-01`,
+            prepHours: 2, execHours: 3, evalHours: 0, secondReviewHours: 0,
+        };
+        const simulation = (await http().post(`/controls/planning/${year}/calendar-preview`).set(as('mgr')).send(settings).expect(201)).body;
+        expect(simulation).toMatchObject({ unitTotal: 5, workload: 35, testMonths: [6, 7, 8, 9, 10, 11, 12] });
+        expect((await workspace()).draftStatus).toBe('APPLIED');
+        expect(await liveTests(id.monthly)).toHaveLength(12);
+
+        await saveItems([settings]);
+        await submitAndApprove();
+        const preview = (await http().post(`/controls/annual-plan/${year}/preview`).set(as('mgr')).send({}).expect(201)).body;
+        expect(preview.taskSummary).toMatchObject({ toCreate: 0, toCancel: 4, moved: 0, protectedCount: 1 });
+        await apply();
+
+        const after = await liveTests(id.monthly);
+        expect(after.map(test => test.id)).toEqual([before[0].id, ...before.slice(5).map(test => test.id)]);
+        expect(after[0].status).toBe('ONAYLANDI');
+        const scope = await prisma.controlYearScope.findUniqueOrThrow({ where: { controlId_year: { controlId: id.monthly, year } } });
+        expect(scope.plannedStartDate?.toISOString().slice(0, 10)).toBe(`${year}-06-01`);
+        expect(scope.execHours).toBe(3);
+    });
+
     it('üretilmiş bekleyen test düzensiz bir aya taşınınca aynı test güncellenir (kod korunur), yeni test oluşmaz', async () => {
         const before = await liveTests(id.quarterly);
         const april = before.find(t => t.plannedDate!.getMonth() === 3)!;

@@ -11,8 +11,8 @@ const SECTIONS: { group: string; items: { href: string; label: string; permissio
     { group: 'Planlama', items: [
         { href: '/controls/planning', label: 'Ana Sayfa' },
         { href: '/controls', label: 'Kontrol Envanteri', permission: 'control:view' },
-        { href: '/controls/annual-plan', label: 'Yıllık Plan' },
         { href: '/controls/planning/calendar', label: 'Takvim' },
+        { href: '/controls/annual-plan', label: 'Yıllık Plan', permission: 'control:test' },
     ] },
     { group: 'Kapasite ve Analiz', items: [
         { href: '/controls/planning/distribution', label: 'Periyodik Dağılım' },
@@ -24,8 +24,6 @@ const SECTIONS: { group: string; items: { href: string; label: string; permissio
         { href: '/controls/planning/compare', label: 'Yıllar Arası' },
     ] },
     { group: 'Operasyon', items: [
-        { href: '/controls/agenda', label: 'Dönem Kontrolleri', permission: 'control:view' },
-        { href: '/controls/testing', label: 'Kontrol Testleri', permission: 'control:test' },
         { href: '/controls/mapping', label: 'Eşleştirme', permission: 'control:view' },
     ] },
     { group: 'Veri Yönetimi', items: [
@@ -59,6 +57,7 @@ export function ControlNavigation() {
         rememberPlanningYear(Number(value));
         const next = new URLSearchParams(query.toString());
         next.set('year', value);
+        next.delete('page');
         router.replace(`${pathname}?${next}`, { scroll: false });
     };
     const items = SECTIONS.flatMap(group => group.items);

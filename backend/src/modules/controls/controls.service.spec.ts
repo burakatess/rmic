@@ -115,6 +115,8 @@ describe('ControlsService.update — Control.version artışı', () => {
             // update() sonunda findOne çağrılır: test kişileri + testlere bağlı bulgular
             user: { findMany: jest.fn().mockResolvedValue([]) },
             controlTestFindingLink: { findMany: jest.fn().mockResolvedValue([]) },
+            // findOne: seçili yılın uygulanmamış plan taslağı kalemi (içe aktarılan kontrolcüler)
+            annualPlanDraftItem: { findFirst: jest.fn().mockResolvedValue(null) },
         };
         const module: TestingModule = await Test.createTestingModule({
             providers: [ControlsService, { provide: PrismaService, useValue: withTx(prisma) }],

@@ -11,14 +11,16 @@ import type { PlanRow } from '@/types/planning';
  * Spec 7.1 — test üretimi öncesi özet ve üretim. Tümü (controlIds yok) ya da yalnız seçili kontroller (spec 9.3).
  * Üretim mevcut onaylı-plan uygulamasıyla yapılır; aynı dönem için ikinci test oluşmaz (planlama dönemi ↔ test birebir).
  */
-export function GenerateTestsModal({ year, revision, controlIds, rows, onClose, onDone }: {
+export function GenerateTestsModal({ year, revision, controlIds, rows, onClose, onDone, submitting = false }: {
     year: number; revision: number; controlIds?: string[]; rows: Map<string, PlanRow>; onClose: () => void; onDone: () => void;
+    submitting?: boolean;
 }) {
     const toast = useToast();
     const [preview, setPreview] = useState<AnnualPlanPreview | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [decisions, setDecisions] = useState<Record<string, AnnualPlanAssignmentDecision>>({});
     const [running, setRunning] = useState(false);
+    const [note, setNote] = useState('');
 
     const load = async () => {
         setError(null);
@@ -42,6 +44,12 @@ export function GenerateTestsModal({ year, revision, controlIds, rows, onClose, 
         if (!preview || blocked) return;
         setRunning(true);
         try {
+            if (submitting) {
+                await api.submitAnnualPlan(year, revision, note.trim() || undefined, Object.values(decisions));
+                toast.success('Plan onaya gönderildi');
+                onDone();
+                return;
+            }
             const result = await api.applyAnnualPlan(year, revision, Object.values(decisions), controlIds);
             if (!result.applied) {
                 toast.error('Testler üretilemedi', 'Önizleme değişti; güncel özeti kontrol edin.');
@@ -51,7 +59,7 @@ export function GenerateTestsModal({ year, revision, controlIds, rows, onClose, 
             toast.success('Kontrol testleri üretildi', `${result.tasksCreated ?? 0} test oluşturuldu.`);
             onDone();
         } catch (err) {
-            toast.error('Testler üretilemedi', err instanceof Error ? err.message : undefined);
+            toast.error(submitting ? 'Plan onaya gönderilemedi' : 'Testler üretilemedi', err instanceof Error ? err.message : undefined);
         } finally { setRunning(false); }
     };
 
@@ -67,11 +75,11 @@ export function GenerateTestsModal({ year, revision, controlIds, rows, onClose, 
 
     return (
         <Modal open onClose={() => { if (!running) onClose(); }} size="lg"
-            title={controlIds?.length === 1 ? 'Seçili kontrolün testlerini üret' : controlIds?.length ? `Seçili kontrollerin testlerini üret (${controlIds.length})` : 'Kontrol testlerini üret'}
-            description={`${year} onaylı planına göre operasyonel kontrol testleri oluşturulur. Daha önce üretilmiş testler yeniden oluşturulmaz.`}
+            title={submitting ? 'Planı onaya gönder' : controlIds?.length === 1 ? 'Seçili kontrolün testlerini üret' : controlIds?.length ? `Seçili kontrollerin testlerini üret (${controlIds.length})` : 'Kontrol testlerini üret'}
+            description={submitting ? `${year} planındaki değişiklikleri ve üretilecek testleri gözden geçirin.` : `${year} onaylı planına göre operasyonel kontrol testleri oluşturulur. Daha önce üretilmiş testler yeniden oluşturulmaz.`}
             footer={<div className="flex justify-end gap-2">
                 <Button variant="outline" onClick={onClose} disabled={running}>Vazgeç</Button>
-                <Button onClick={run} loading={running} disabled={blocked} data-testid="generate-tests-confirm">Testleri üret</Button>
+                <Button onClick={run} loading={running} disabled={blocked} data-testid={submitting ? 'submit-plan-confirm' : 'generate-tests-confirm'}>{submitting ? 'Onaya gönder' : 'Testleri üret'}</Button>
             </div>}>
             {error && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
             {!preview && !error && <p className="text-sm text-slate-500">Özet hazırlanıyor…</p>}
@@ -110,7 +118,9 @@ export function GenerateTestsModal({ year, revision, controlIds, rows, onClose, 
                             ))}
                         </div>
                     )}
-                    {!blocked && <p className="text-xs text-emerald-700">Doğrulama tamam. Test kodları kontrol ve yıl bazında kronolojik sırayla verilir (ör. {year}-BTK-0001-T1).</p>}
+                    {submitting ? <label className="block text-sm">Onay notu (isteğe bağlı)
+                        <textarea className="mt-1 block w-full rounded border border-slate-300 p-2" maxLength={2000} value={note} onChange={event => setNote(event.target.value)} />
+                    </label> : !blocked && <p className="text-xs text-emerald-700">Test kodları kontrol ve yıl bazında kronolojik sırayla verilir (ör. {year}-BTK-0001-T1).</p>}
                 </div>
             )}
         </Modal>

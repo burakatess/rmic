@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import api from '@/lib/api';
 import planningApi from '@/lib/planning-api';
 import { Button, Modal, Tabs } from '@/components/ui';
@@ -16,6 +17,8 @@ import { CalendarKpis } from '@/components/controls/calendar/CalendarKpis';
 import { CalendarWorkflowBar } from '@/components/controls/calendar/CalendarWorkflowBar';
 import { GenerateTestsModal } from '@/components/controls/calendar/GenerateTestsModal';
 import { CalendarAnalysisViews } from '@/components/controls/calendar/CalendarAnalysisViews';
+import { CalendarSettingsModal } from '@/components/controls/calendar/CalendarSettingsModal';
+import { PlanDecisionHistory, PlanRevisionList } from '@/components/controls/AnnualPlanLifecycle';
 import type { AnnualPlanWorkspace } from '@/types/annual-plan';
 import type { MonthAssignment, PlanRow } from '@/types/planning';
 
@@ -40,18 +43,22 @@ export default function CalendarPage() {
     const [workspace, setWorkspace] = useState<AnnualPlanWorkspace | null>(null);
     const [busy, setBusy] = useState(false);
     const [generate, setGenerate] = useState<{ controlIds?: string[] } | null>(null);
-    const [note, setNote] = useState<{ kind: 'submit' | 'approve' | 'changes'; text: string } | null>(null);
+    const [submitting, setSubmitting] = useState(false);
+    const [discardOpen, setDiscardOpen] = useState(false);
+    const [note, setNote] = useState<{ kind: 'approve' | 'changes'; text: string } | null>(null);
     const [bulk, setBulk] = useState<{ assigneeId: string; secondControllerId: string } | null>(null);
     const [assignmentRow, setAssignmentRow] = useState<PlanRow>();
     const [assignment, setAssignment] = useState<MonthAssignment>({ month: 1, assigneeId: '', secondControllerId: '' });
     const [retrospective, setRetrospective] = useState<{ row: PlanRow; reason: string }>();
+    const [settingsRow, setSettingsRow] = useState<PlanRow>();
+    const [showHistory, setShowHistory] = useState(false);
     const { f, setF, rows: filteredBase } = usePlanFilter({ scope: 'all' });
 
     const loadWorkspace = useCallback(async () => {
         try { setWorkspace(await api.getAnnualPlanWorkspace(year, { scope: 'ORG', pageSize: 1 })); } catch { setWorkspace(null); }
     }, [year]);
     useEffect(() => { void loadWorkspace(); }, [loadWorkspace, data]);
-    useEffect(() => { setChanges({}); setUndo([]); setRedo([]); setSelected(new Set()); }, [year]);
+    useEffect(() => { setChanges({}); setUndo([]); setRedo([]); setSelected(new Set()); setSettingsRow(undefined); setShowHistory(false); }, [year]);
     // Takvim her zaman etkin planla (taslak dahil) çalışır; diğer veri kaynakları analiz ekranlarındadır.
     useEffect(() => { if (mode !== 'plan') setMode('plan'); }, [mode, setMode]);
 
@@ -87,8 +94,10 @@ export default function CalendarPage() {
             const next = { ...current, [controlId]: { ...current[controlId], ...patch } };
             const base = baseById.get(controlId);
             const merged = next[controlId];
+            if (merged.months === undefined) delete merged.months;
             // Başlangıç değerine dönen alanları temizle (gereksiz "kaydedilmedi" durumu kalmasın).
-            if (base && merged.months && testMonths(base).join() === [...merged.months].sort((a, b) => a - b).join()) delete merged.months;
+            const originalMonths = merged.preview?.months ?? base?.months;
+            if (merged.months && originalMonths?.join() === [...merged.months].sort((a, b) => a - b).join()) delete merged.months;
             if (base && merged.assigneeId !== undefined && merged.assigneeId === base.assigneeId) delete merged.assigneeId;
             if (base && merged.secondControllerId !== undefined && merged.secondControllerId === base.secondControllerId) delete merged.secondControllerId;
             if (!Object.keys(merged).length) delete next[controlId];
@@ -96,7 +105,7 @@ export default function CalendarPage() {
         });
     };
     const onMove = (row: PlanRow, from: number, to: number) => {
-        const months = testMonths(row, changes[row.controlId]).map(month => (month === from ? to : month));
+        const months = (row.months.length ? row.months : testMonths(row)).map(month => (month === from ? to : month));
         change(row.controlId, { months });
     };
     const onAssign = (row: PlanRow, field: 'assigneeId' | 'secondControllerId', userId: string | null) => change(row.controlId, { [field]: userId });
@@ -145,18 +154,29 @@ export default function CalendarPage() {
         setBulk(null);
     };
 
-    const workflow = async (kind: 'submit' | 'approve' | 'changes', text: string) => {
+    const workflow = async (kind: 'approve' | 'changes', text: string) => {
         if (!workspace) return;
         setBusy(true);
         try {
-            if (kind === 'submit') await api.submitAnnualPlan(year, workspace.draftRevision, text || undefined);
             if (kind === 'approve') await api.approveAnnualPlan(year, workspace.draftRevision, text || undefined);
             if (kind === 'changes') await api.requestAnnualPlanChanges(year, workspace.draftRevision, text);
-            toast.success({ submit: 'Plan onaya gönderildi', approve: 'Plan onaylandı — testler üretilebilir', changes: 'Plan düzenlemeye açıldı' }[kind]);
+            toast.success({ approve: 'Plan onaylandı — testler üretilebilir', changes: 'Plan düzenlemeye açıldı' }[kind]);
             setNote(null);
             await reload();
         } catch (error) {
             toast.error('İşlem tamamlanamadı', error instanceof Error ? error.message : undefined);
+        } finally { setBusy(false); }
+    };
+
+    const discardDraft = async () => {
+        setBusy(true);
+        try {
+            await api.discardAnnualPlanDraft(year);
+            setChanges({}); setUndo([]); setRedo([]); setSelected(new Set()); setDiscardOpen(false);
+            await reload();
+            toast.success('Taslak geri alındı');
+        } catch (error) {
+            toast.error('Taslak geri alınamadı', error instanceof Error ? error.message : undefined);
         } finally { setBusy(false); }
     };
 
@@ -194,6 +214,8 @@ export default function CalendarPage() {
                                 {selected.size === 1 ? 'Yalnızca Seçili Kontrolün Testlerini Üret' : `Seçili Kontrollerin Testlerini Üret (${selectedPending.length})`}
                             </Button>
                         )}
+                        {hasPermission('control:test') && <Link href={`/controls/annual-plan?year=${year}&month=all`}
+                            className="rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-blue-700 hover:bg-slate-50">Kontrol Testlerine Git</Link>}
                     </div>
                 } />
             <PlanningGate>
@@ -201,7 +223,17 @@ export default function CalendarPage() {
                     <div className="space-y-4">
                         <WarningsPanel max={3} />
                         <CalendarWorkflowBar workspace={workspace} pendingCount={pendingIds.length} busy={busy || unsaved > 0}
-                            onSubmit={() => setNote({ kind: 'submit', text: '' })} onApprove={() => setNote({ kind: 'approve', text: '' })} onRequestChanges={() => setNote({ kind: 'changes', text: '' })} />
+                            onSubmit={() => setSubmitting(true)} onApprove={() => setNote({ kind: 'approve', text: '' })} onRequestChanges={() => setNote({ kind: 'changes', text: '' })} />
+                        {workspace && <div>
+                            <button type="button" aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}
+                                className="text-xs font-semibold text-blue-700 hover:underline">Onay ve revizyon geçmişi</button>
+                            {editable && pendingIds.length > 0 && <button type="button" onClick={() => setDiscardOpen(true)} disabled={busy}
+                                className="ml-4 text-xs font-semibold text-slate-600 hover:underline">Kaydedilmiş taslağı geri al</button>}
+                            {showHistory && <div className="mt-2 space-y-2">
+                                <PlanDecisionHistory year={year} refreshKey={`${workspace.draftStatus}:${workspace.draftRevision}:${workspace.draftLastAppliedAt ?? ''}`} />
+                                <PlanRevisionList year={year} refreshKey={`${workspace.draftStatus}:${workspace.draftRevision}`} />
+                            </div>}
+                        </div>}
                         {unsaved > 0 && <p className="text-xs text-violet-700">Kaydedilmemiş {unsaved} değişiklik var. Onaya göndermeden ve test üretmeden önce kaydedin.</p>}
                         <Tabs activeTab={tab} onChange={setTab} tabs={[{ key: 'plan', label: 'Planlama tablosu' }, { key: 'analysis', label: 'Analiz görünümleri' }]} />
                         {tab === 'plan' ? (
@@ -233,6 +265,7 @@ export default function CalendarPage() {
                                 {!editable && <p className="text-xs text-slate-500">{!canWrite ? 'Planı görüntüleme yetkiniz var; değişiklik yapamazsınız.' : status === 'PENDING_APPROVAL' ? 'Plan onay beklerken düzenlenemez.' : status === 'APPROVED' ? 'Onaylı plan düzenlenemez; değişiklik için “Düzeltme iste”.' : 'Plan bu durumda düzenlenemez.'}</p>}
                                 <PlanCalendarTable year={year} rows={rows} changes={changes} editable={editable} selected={selected} onSelect={setSelected}
                                     onMove={onMove} onAssign={onAssign} staff={data.staff} names={{ dir: names.dir, unit: names.unit, staffName: names.staffName }}
+                                    onEditSettings={setSettingsRow}
                                     overMonths={live.overMonths} storageKey={user?.id ?? 'default'}
                                     onMonthAssignments={row => { setAssignmentRow(row); setAssignment(row.monthAssignments?.[0] ?? { month: testMonths(row)[0] ?? 1, assigneeId: row.assigneeId ?? '', secondControllerId: row.secondControllerId ?? '' }); }}
                                     onRetrospective={row => setRetrospective({ row, reason: row.retrospectiveReason ?? '' })} />
@@ -246,19 +279,37 @@ export default function CalendarPage() {
                 )}
             </PlanningGate>
 
+            {settingsRow && <CalendarSettingsModal year={year} row={settingsRow} change={changes[settingsRow.controlId]}
+                onClose={() => setSettingsRow(undefined)}
+                onApply={patch => {
+                    change(settingsRow.controlId, patch);
+                    if (!settingsRow.inScope) {
+                        if (f.scope === 'out') setF({ ...f, scope: 'all' });
+                        if (statusFilter === 'NOT_PLANNED') setStatusFilter('UNSAVED');
+                    }
+                    setSettingsRow(undefined);
+                }} />}
+
             {generate && workspace && (
                 <GenerateTestsModal year={year} revision={workspace.draftRevision} controlIds={generate.controlIds} rows={baseById}
                     onClose={() => setGenerate(null)} onDone={async () => { setGenerate(null); setSelected(new Set()); await reload(); }} />
             )}
+            {submitting && workspace && <GenerateTestsModal submitting year={year} revision={workspace.draftRevision} rows={baseById}
+                onClose={() => setSubmitting(false)} onDone={async () => { setSubmitting(false); await reload(); }} />}
+            {discardOpen && <Modal open onClose={() => { if (!busy) setDiscardOpen(false); }} title="Kaydedilmiş taslağı geri al"
+                footer={<div className="flex justify-end gap-2">
+                    <Button variant="outline" disabled={busy} onClick={() => setDiscardOpen(false)}>Vazgeç</Button>
+                    <Button loading={busy} onClick={discardDraft}>Taslağı geri al</Button>
+                </div>}><p className="text-sm text-slate-600">{year} yılına ait taslak değişiklikleri geri alınacak. Üretilmiş testler korunur.</p></Modal>}
 
             {note && (
                 <Modal open onClose={() => { if (!busy) setNote(null); }}
-                    title={{ submit: 'Planı onaya gönder', approve: 'Planı onayla', changes: 'Düzeltme iste' }[note.kind]}
-                    description={note.kind === 'submit' ? `${pendingIds.length} kontroldeki planlama değişikliği yönetici onayına gider. Onaydan sonra testler üretilebilir.` : note.kind === 'approve' ? 'Onaylanan planın değişmez bir revizyonu saklanır.' : 'Plan yeniden düzenlemeye açılır.'}
+                    title={{ approve: 'Planı onayla', changes: 'Düzeltme iste' }[note.kind]}
+                    description={note.kind === 'approve' ? 'Onaylanan planın değişmez bir revizyonu saklanır.' : 'Plan yeniden düzenlemeye açılır.'}
                     footer={<div className="flex justify-end gap-2">
                         <Button variant="outline" onClick={() => setNote(null)} disabled={busy}>Vazgeç</Button>
                         <Button loading={busy} disabled={note.kind === 'changes' && note.text.trim().length < 3} onClick={() => workflow(note.kind, note.text.trim())}>
-                            {{ submit: 'Onaya gönder', approve: 'Onayla', changes: 'Düzeltme iste' }[note.kind]}
+                            {{ approve: 'Onayla', changes: 'Düzeltme iste' }[note.kind]}
                         </Button>
                     </div>}>
                     <label className="block text-sm">{note.kind === 'changes' ? 'Gerekçe' : 'Not (isteğe bağlı)'}

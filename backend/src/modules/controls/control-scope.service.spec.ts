@@ -125,6 +125,7 @@ describe('ControlScopeService — yıllık kapsam + periyodik task üretimi', ()
             { id: 't-devam', status: 'DEVAM_EDIYOR', periodKey: 'M11' },
         ]);
         prisma.controlTest.createMany.mockResolvedValue({ count: 4 });
+        prisma.controlTest.updateMany.mockResolvedValue({ count: 1 });
         prisma.controlYearScope.update.mockResolvedValue({ id: 'scope-1', frequency: 'QUARTERLY' });
 
         const result: any = await service.changePeriodicity('ctl-1', 2027, { frequency: 'QUARTERLY', reason: 'yeniden planlama' } as any, 'user-1');

@@ -184,9 +184,10 @@ export class AnnualPlanService {
      */
     private scheduleMonthsChanged(item: any, realScope: any): boolean {
         if (!realScope || realScope.status !== 'ACTIVE') return false;
-        if (item.referenceMonth == null && !(item.selectedMonths?.length)) return false;
         const frequency = item.frequency ?? realScope.frequency;
         if (frequency !== realScope.frequency) return false; // sıklık değişimi ayrıca ele alınır
+        if (frequency === 'AD_HOC' && item.frequency && (item.controlDate?.getTime() ?? null) !== (realScope.controlDate?.getTime() ?? null)) return true;
+        if (item.referenceMonth == null && !(item.selectedMonths?.length)) return false;
         const next = [...scopeMonthsFor(frequency, item.referenceMonth ?? null, item.selectedMonths ?? [])].sort();
         const current = [...scopeMonthsFor(realScope.frequency, realScope.referenceMonth ?? null, realScope.selectedMonths ?? [])].sort();
         return next.join('|') !== current.join('|');
@@ -1049,18 +1050,19 @@ export class AnnualPlanService {
             if (!control) continue;
             const realScope = realScopeByControl.get(item.controlId);
             const realActive = !!realScope && realScope.status === 'ACTIVE';
-            const frequency = (item.frequency ?? control.frequency);
+            const frequency = item.frequency ?? (realActive ? realScope.frequency : control.frequency);
             // Takvimde düzensiz aya taşıma: referans ayı bilinçli olarak boştur, gerçek kapsamın referansına düşülmez.
-            const referenceMonth = this.scheduleMonthsChanged(item, realScope) && item.referenceMonth == null ? null : (item.referenceMonth ?? realScope?.referenceMonth ?? null);
+            const referenceMonth = item.frequency ? item.referenceMonth : (item.referenceMonth ?? realScope?.referenceMonth ?? null);
             const selectedMonths = referenceMonth != null && usesReferenceMonth(frequency)
                 ? monthNumbersToLabels(computeMonthGroup(frequency, referenceMonth))
-                : (item.selectedMonths.length > 0 ? item.selectedMonths : control.selectedMonths);
+                : (item.frequency ? item.selectedMonths : realActive ? realScope.selectedMonths : control.selectedMonths);
             const effAssigneeId = item.assigneeId ?? realScope?.assigneeId ?? null;
             const effSecondControllerId = item.secondControllerId ?? realScope?.secondControllerId ?? null;
             const isPeriodic = frequency !== 'AD_HOC';
             const includePastPeriods = Boolean(item.retrospectiveReason);
 
-            if (item.inScope && frequency === 'AD_HOC' && !item.controlDate && selectedMonths.length === 0) {
+            const controlDate = item.frequency ? item.controlDate : realScope?.controlDate ?? (control.controlDate ? new Date(control.controlDate) : null);
+            if (item.inScope && frequency === 'AD_HOC' && !controlDate && selectedMonths.length === 0) {
                 missingSchedule.push({ controlId: control.id, controlCode: control.controlId, name: control.name });
                 continue; // Madde 16: eksik zorunlu takvim → apply bloklanır, taslak kaydı etkilenmez.
             }
@@ -1073,12 +1075,15 @@ export class AnnualPlanService {
             const frequencyChanged = item.frequency && item.frequency !== realScope?.frequency;
             const referenceMonthChanged = (item.referenceMonth != null && item.referenceMonth !== realScope?.referenceMonth) || this.scheduleMonthsChanged(item, realScope);
             const assignmentChanged = realActive && (effAssigneeId !== (realScope.assigneeId ?? null) || effSecondControllerId !== (realScope.secondControllerId ?? null));
+            const planningChanged = realActive ? this.planningDiff(item, realScope) : {};
+            const scheduleChanged = frequencyChanged || referenceMonthChanged || assignmentChanged || includePastPeriods
+                || 'plannedStartDate' in planningChanged || 'plannedEndDate' in planningChanged;
 
             if (item.inScope && !realActive) {
                 // addScope ile AYNI geçmiş-dönem filtresi (computePeriodsForScope) —
                 // aksi halde önizleme, yıl ortasında kapsama alınan bir kontrol için
                 // gerçekte oluşmayacak geçmiş dönemleri de sayıp yanlış task sayısı gösterir.
-                const computed = this.controlScopeService.computePeriodsForScope(frequency, year, selectedMonths, item.controlDate, includePastPeriods, referenceMonth);
+                const computed = this.controlScopeService.computePeriodsForScope(frequency, year, selectedMonths, controlDate, includePastPeriods, referenceMonth);
                 const periods = filterPeriodsByValidity(computed, item.plannedStartDate, item.plannedEndDate);
                 toAdd.push({ controlId: control.id, controlCode: control.controlId, name: control.name, frequency, periodCount: periods.length, assigneeId: effAssigneeId, secondControllerId: effSecondControllerId });
                 if (isPeriodic && periods.length === 0) noUpcomingTasks.push({ controlId: control.id, controlCode: control.controlId, name: control.name, frequency });
@@ -1092,14 +1097,13 @@ export class AnnualPlanService {
                 const pendingTaskCount = await this.prisma.controlTest.count({ where: { scopeId: realScope.id, status: 'BEKLIYOR' } });
                 toRemove.push({ controlId: control.id, controlCode: control.controlId, name: control.name });
                 taskToCancel += pendingTaskCount;
-            } else if (item.inScope && realActive && !(frequencyChanged || referenceMonthChanged || assignmentChanged || includePastPeriods) && Object.keys(this.planningDiff(item, realScope)).length > 0) {
-                // Yalnız yıla özel planlama değerleri (süre/derinlik/öncelik/geçerlilik) değişti: görev değişmez.
+            } else if (item.inScope && realActive && !scheduleChanged && Object.keys(planningChanged).length > 0) {
                 toModify.push({
                     controlId: control.id, controlCode: control.controlId, name: control.name, fromFrequency: realScope.frequency, toFrequency: frequency,
                     toCreate: 0, toCancel: 0, protectedCount: 0, assigneeChange: null, secondControllerChange: null,
-                    planningChange: Object.keys(this.planningDiff(item, realScope)),
+                    planningChange: Object.keys(planningChanged),
                 });
-            } else if (item.inScope && realActive && (frequencyChanged || referenceMonthChanged || assignmentChanged || includePastPeriods)) {
+            } else if (item.inScope && realActive && scheduleChanged) {
                 if (assignmentChanged) {
                     const liveAuto = await this.prisma.controlTest.findMany({
                         where: { scopeId: realScope.id, isAutoGenerated: true, status: { in: ['DEVAM_EDIYOR', 'TAMAMLANDI', 'GERI_GONDERILDI'] } },
@@ -1113,6 +1117,9 @@ export class AnnualPlanService {
                 const existingTasks = await this.prisma.controlTest.findMany({ where: { scopeId: realScope.id } });
                 const { moved, toCancel: cancel, toCreate: create, protectedTasks } = this.controlScopeService.scheduleChanges(
                     realScope, frequency, year, selectedMonths, referenceMonth, existingTasks, includePastPeriods,
+                    { plannedStartDate: item.plannedStartDate ?? realScope.plannedStartDate,
+                        plannedEndDate: item.plannedEndDate ?? realScope.plannedEndDate,
+                        controlDate },
                 );
                 const protectedCount = protectedTasks.length;
                 taskMoved += moved.size; // takvimde taşınan bekleyen test: kodu korunur, yeni test açılmaz
@@ -1353,6 +1360,8 @@ export class AnnualPlanService {
                 for (const f of PLANNING_ITEM_FIELDS) if ((item as any)[f] !== null && (item as any)[f] !== undefined) planningValues[f] = (item as any)[f];
                 if (Array.isArray(item.monthAssignments)) planningValues.monthAssignments = item.monthAssignments;
                 const planningChanged = realActive ? this.planningDiff(item, realScope) : {};
+                const scheduleChanged = frequencyChanged || referenceMonthChanged || assignmentChanged || item.retrospectiveReason
+                    || 'plannedStartDate' in planningChanged || 'plannedEndDate' in planningChanged;
 
                 const occurrenceIds = new Map((item.occurrences ?? []).map(occurrence => [occurrence.periodKey, occurrence.id]));
 
@@ -1363,7 +1372,7 @@ export class AnnualPlanService {
                         frequency: item.frequency ?? undefined,
                         referenceMonth: item.referenceMonth ?? undefined,
                         selectedMonths: item.selectedMonths.length > 0 ? item.selectedMonths : undefined,
-                        controlDate: item.controlDate ? item.controlDate.toISOString() : undefined,
+                        plannedControlDate: item.frequency ? item.controlDate : undefined,
                         assigneeId: effAssigneeId ?? undefined,
                         secondControllerId: effSecondControllerId ?? undefined,
                     } as any, userId, tx);
@@ -1371,15 +1380,24 @@ export class AnnualPlanService {
                 } else if (!item.inScope && realActive) {
                     const r = await this.controlScopeService.removeScope(item.controlId, year, { reason: item.reason || 'Yıllık Plan uygulaması ile kapsam dışı bırakıldı' }, userId, tx);
                     if (!r.requiresDecision) removed++;
-                } else if (item.inScope && realActive && (frequencyChanged || referenceMonthChanged || assignmentChanged || item.retrospectiveReason)) {
+                } else if (item.inScope && realActive && scheduleChanged) {
                     // Geçerlilik/süre değerleri yeni görev üretiminden önce uygulanır.
-                    if (Object.keys(planningChanged).length) await tx.controlYearScope.update({ where: { id: realScope.id }, data: Object.fromEntries(Object.entries(planningChanged).filter(([key]) => key !== 'monthAssignments')) });
+                    const { monthAssignments, ...schedulePlanning } = planningChanged;
+                    if (Object.keys(schedulePlanning).length) {
+                        await tx.controlYearScope.update({ where: { id: realScope.id }, data: schedulePlanning });
+                        await tx.auditLog.create({
+                            data: { userId, action: 'SCOPE_PLANNING_CHANGE', entityType: 'ControlYearScope', entityId: realScope.id,
+                            oldValue: Object.fromEntries(Object.keys(schedulePlanning).map(key => [key, realScope[key as keyof typeof realScope] ?? null])),
+                            newValue: schedulePlanning as Prisma.InputJsonObject },
+                        });
+                    }
                     const r: any = await this.controlScopeService.changePeriodicity(item.controlId, year, {
                         occurrenceIds, includePastPeriods: Boolean(item.retrospectiveReason), frequency: item.frequency,
                         // Takvimde düzensiz aya taşıma: referans ayı açıkça null gönderilir, aylar selectedMonths'tan gelir.
-                        referenceMonth: this.scheduleMonthsChanged(item, realScope) && item.referenceMonth == null ? null : (item.referenceMonth ?? undefined),
+                        referenceMonth: item.frequency ? item.referenceMonth : item.referenceMonth ?? undefined,
                         selectedMonths: item.selectedMonths.length > 0 ? item.selectedMonths : undefined,
-                        monthAssignments: planningChanged.monthAssignments as MonthAssignment[] | undefined,
+                        plannedControlDate: item.frequency ? item.controlDate : undefined,
+                        monthAssignments: monthAssignments as MonthAssignment[] | undefined,
                         assigneeId: effAssigneeId ?? undefined, secondControllerId: effSecondControllerId ?? undefined,
                         assignmentDecisions: decisions.filter(d => d.controlId === item.controlId).map(({ taskId, action }) => ({ taskId, action })),
                         reason: item.reason || 'Yıllık Plan uygulaması',

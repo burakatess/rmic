@@ -13,6 +13,7 @@ import {
 } from './dto/planning.dto';
 import { isCurrentPlanningParam, CURRENT_FIELDS, LINK_COLUMNS, CURRENT_PARAM_GROUPS, PLAN_STATUS_LABELS, TEMPLATE_VERSION, FREQUENCY_LABELS } from './planning-meta';
 import { IsArray, IsString, ArrayMaxSize } from 'class-validator';
+import { AnnualPlanDraftItemPatchDto } from '../dto/annual-plan.dto';
 
 class ControlIdsDto {
     @IsArray() @ArrayMaxSize(1000) @IsString({ each: true }) controlIds: string[];
@@ -98,6 +99,9 @@ export class PlanningController {
 
     // ── analiz (tüm ekranların ortak kaynağı)
     @Get(':year/analysis') analysis(@Param('year', ParseIntPipe) year: number, @Query() q: AnalysisQueryDto) { return this.planning.analysis(year, q.mode ?? 'plan'); }
+    @Post(':year/calendar-preview') calendarPreview(@Param('year', ParseIntPipe) year: number, @Body() dto: AnnualPlanDraftItemPatchDto) {
+        return this.planning.previewCalendarItem(year, dto);
+    }
     @Get('compare') compare(@Query() q: CompareQueryDto) { return this.planning.compare(q.years); }
     @Post(':year/scenario') scenario(@Param('year', ParseIntPipe) year: number, @Body() dto: ScenarioDto) { return this.planning.runScenario(year, dto as any); }
     @Get(':year/scenarios') listScenarios(@Param('year', ParseIntPipe) year: number) { return this.importer.listScenarios(year); }

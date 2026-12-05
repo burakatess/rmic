@@ -42,7 +42,7 @@ const lbl = 'block text-xs font-bold text-slate-700 uppercase tracking-wider mb-
 
 /**
  * Kontrol formu › Planlama nitelikleri: sınıflandırma, teknik derinlik ve süreler, ikinci kontrolcü ihtiyacı,
- * birim ve geçerlilik tarihleri. Kod listeleri seçili planlama yılının parametre setinden gelir.
+ * ve birim. Kod listeleri seçili planlama yılının parametre setinden gelir.
  */
 export function ControlPlanningFields({ value, onChange, directorateId, frequency, showChangeNote = false }: {
     value: PlanningValues; onChange: (v: PlanningValues) => void; directorateId?: string | null; frequency?: string; showChangeNote?: boolean;

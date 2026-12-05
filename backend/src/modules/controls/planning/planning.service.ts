@@ -6,9 +6,10 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma';
 import type { MonthAssignment } from '../month-assignment';
 import { computePeriodCode } from '../period-code.util';
-import { scopeMonthsFor, TURKISH_MONTH_INDEX, usesReferenceMonth } from '../control-period.util';
+import { computeScopePeriods, filterPeriodsByValidity, scopeMonthsFor, TURKISH_MONTH_INDEX, usesReferenceMonth } from '../control-period.util';
+import type { AnnualPlanDraftItemPatchDto } from '../dto/annual-plan.dto';
 import {
-    compute, defaultMonths, freqInfo, PlanItemInput, PlanningInput, PlanningResult, scenario, ScenarioParams, suggestAssignments, suggestMonths,
+    calendar, compute, defaultMonths, freqInfo, itemCalc, MONTHS_TR, paramIndex, PlanItemInput, PlanningInput, PlanningResult, scenario, ScenarioParams, suggestAssignments, suggestMonths,
 } from './planning-calc';
 import { FREQUENCY_LABELS, NATURE_LABELS, AUTOMATION_LABELS, CURRENT_PARAM_GROUPS, isCurrentPlanningParam, PLAN_STATUS_LABELS } from './planning-meta';
 import { PlanningParamService } from './planning-param.service';
@@ -99,12 +100,13 @@ export class PlanningService {
             const base: Record<string, any> = (mode === 'plan' && di ? annual : null) ?? snap ?? annual ?? controlSnapshot(c);
             const inScope = di ? di.inScope : !!activeScope;
             const frequency = (di?.frequency ?? activeScope?.frequency ?? annual?.frequency ?? c.frequency) as string;
-            const referenceMonth = di?.referenceMonth ?? activeScope?.referenceMonth ?? null;
-            const selected = di?.selectedMonths?.length ? di.selectedMonths : activeScope?.selectedMonths?.length ? activeScope.selectedMonths : annual?.selectedMonths ?? c.selectedMonths;
+            const hasDraftSchedule = !!di?.frequency;
+            const referenceMonth = hasDraftSchedule ? di.referenceMonth : activeScope?.referenceMonth ?? null;
+            const selected = hasDraftSchedule ? di.selectedMonths : activeScope?.selectedMonths ?? annual?.selectedMonths ?? c.selectedMonths;
+            const controlDate = hasDraftSchedule ? di.controlDate : activeScope?.controlDate ?? annual?.controlDate ?? c.controlDate;
             let months: number[];
             if (frequency === 'AD_HOC') {
-                const cd = di?.controlDate ?? activeScope?.controlDate ?? annual?.controlDate ?? c.controlDate;
-                months = cd ? [new Date(cd).getMonth() + 1] : monthsFromLabels(selected).slice(0, 1);
+                months = controlDate ? [new Date(controlDate).getMonth() + 1] : monthsFromLabels(selected).slice(0, 1);
             } else if (usesReferenceMonth(frequency)) months = monthsFromLabels(scopeMonthsFor(frequency as any, referenceMonth, selected));
             else months = [];
             const yearVal = (f: (typeof YEAR_FIELDS)[number]) => {
@@ -133,10 +135,15 @@ export class PlanningService {
                 riskIds: base.riskIds ?? [], regulationArticleIds: base.regulationArticleIds ?? [], hasMehaz: !!base.hasMehaz,
             };
             items.push(item);
+            const periods = frequency === 'AD_HOC' && !months.length ? [] : computeScopePeriods(frequency as typeof c.frequency, year, {
+                selectedMonths: selected, referenceMonth, controlDate: controlDate ? new Date(controlDate) : null,
+            });
+            const testMonths = filterPeriodsByValidity(periods, startY ? new Date(startY) : null, endY ? new Date(endY) : null)
+                .map(period => period.targetDate.getMonth() + 1);
             controlMeta[c.id] = {
                 controlCode: c.controlId, description: activeScope?.snapshotDescription ?? annual?.description ?? c.description, status: inScope ? 'ACTIVE' : 'PASSIVE', eligible: true,
                 hasScope: !!activeScope, scopeId: activeScope?.id ?? null, scopeCode: activeScope?.code ?? null, removedScope: scope?.status === 'REMOVED',
-                inDraft: !!di, occurrences: di?.occurrences ?? [], retrospectiveReason: di?.retrospectiveReason ?? null, referenceMonth, controlDate: di?.controlDate ?? activeScope?.controlDate ?? null,
+                inDraft: !!di, occurrences: di?.occurrences ?? [], retrospectiveReason: di?.retrospectiveReason ?? null, referenceMonth, controlDate, testMonths,
                 pendingAction: di ? (di.inScope === !!activeScope ? 'MODIFY' : di.inScope ? 'ADD' : 'REMOVE') : 'NONE',
                 draftApplied: !!di?.appliedAt,
                 tests: testStats.get(c.id) ?? { generated: 0, started: 0, completed: 0, byMonth: {} },
@@ -168,6 +175,42 @@ export class PlanningService {
     async computeYear(year: number, mode: AnalysisMode = 'plan', db: Db = this.prisma) {
         const { input, meta } = await this.loadInput(year, mode, db);
         return { input, meta, res: compute(input) };
+    }
+
+    async previewCalendarItem(year: number, patch: AnnualPlanDraftItemPatchDto) {
+        const { input, meta } = await this.loadInput(year);
+        const original = input.items.find(item => item.controlId === patch.controlId);
+        if (!original) throw new NotFoundException('Kontrol seçili planlama yılında bulunamadı.');
+        const control = meta.controls[patch.controlId];
+        const scheduleChanged = patch.frequency !== undefined || patch.selectedMonths !== undefined || patch.referenceMonth !== undefined;
+        const frequency = patch.frequency ?? original.frequency;
+        const referenceMonth = scheduleChanged ? patch.referenceMonth ?? null : control.referenceMonth;
+        const selectedMonths = scheduleChanged
+            ? scopeMonthsFor(frequency, referenceMonth, patch.selectedMonths)
+            : original.months.map(month => MONTHS_TR[month - 1]);
+        const controlDate = patch.controlDate ?? (scheduleChanged ? null : control.controlDate);
+        const validFrom = patch.plannedStartDate === undefined ? original.validFrom : patch.plannedStartDate;
+        const validTo = patch.plannedEndDate === undefined ? original.validTo : patch.plannedEndDate;
+        if (validFrom && validTo && validFrom > validTo) throw new BadRequestException('Planlanan başlangıç tarihi bitiş tarihinden sonra olamaz.');
+        const months = scheduleChanged ? (frequency === 'AD_HOC' && controlDate ? [new Date(controlDate).getMonth() + 1] : monthsFromLabels(selectedMonths)) : original.months;
+        const item = {
+            ...original, active: patch.inScope, frequency, months, validFrom, validTo,
+            prepHours: patch.prepHours ?? original.prepHours, execHours: patch.execHours ?? original.execHours,
+            evalHours: patch.evalHours ?? original.evalHours, secondReviewHours: patch.secondReviewHours ?? original.secondReviewHours,
+        };
+        const params = paramIndex(input.params);
+        const result = itemCalc(item, params, calendar(year, params, input.holidays), year);
+        const periods = computeScopePeriods(frequency as Parameters<typeof computeScopePeriods>[0], year, {
+            selectedMonths, referenceMonth, controlDate: controlDate ? new Date(controlDate) : null,
+        });
+        const testMonths = frequency === 'AD_HOC' && !controlDate && !selectedMonths.length ? []
+            : filterPeriodsByValidity(periods, validFrom ? new Date(validFrom) : null, validTo ? new Date(validTo) : null)
+                .map(period => period.targetDate.getMonth() + 1);
+        const { item: _item, fi, ...metrics } = result;
+        return {
+            ...metrics, frequency, freqName: fi?.name ?? FREQUENCY_LABELS[frequency] ?? frequency, months, testMonths,
+            inScope: patch.inScope, active: patch.inScope, plannedStartDate: validFrom ?? null, plannedEndDate: validTo ?? null,
+        };
     }
 
     /** Tüm planlama ekranlarının ortak çıktısı (JSON-güvenli). */

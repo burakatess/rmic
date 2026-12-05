@@ -91,8 +91,8 @@ const navigation: NavItem[] = [
             { label: 'Planlama', links: [
                 { label: 'Ana Sayfa ve Dashboard', href: '/controls/planning', permission: 'control:*' },
                 { label: 'Kontrol Envanteri', href: '/controls' },
-                { label: 'Yıllık BT İç Kontrol Planı', href: '/controls/annual-plan', permission: 'control:*' },
                 { label: 'Yıllık Kontrol Takvimi', href: '/controls/planning/calendar', permission: 'control:*' },
+                { label: 'Yıllık BT İç Kontrol Planı', href: '/controls/annual-plan', permission: 'control:test' },
             ] },
             { label: 'Kapasite & Analiz', links: [
                 { label: 'Periyodik Kontrol Dağılımı', href: '/controls/planning/distribution', permission: 'control:*' },
@@ -104,8 +104,6 @@ const navigation: NavItem[] = [
                 { label: 'Yıllar Arası Karşılaştırma', href: '/controls/planning/compare', permission: 'control:*' },
             ] },
             { label: 'Operasyon', links: [
-                { label: 'Dönem Kontrolleri', href: '/controls/agenda' },
-                { label: 'Kontrol Testi', href: '/controls/testing', permission: 'control:test' },
                 { label: 'Kontrol-Risk Eşleştirme', href: '/controls/mapping' },
             ] },
             { label: 'Veri Yönetimi', links: [
@@ -278,7 +276,7 @@ export default function Sidebar() {
             </div>
 
             {/* Navigation */}
-            <nav className="relative flex-1 overflow-y-auto px-3 py-4 space-y-1 scrollbar-thin scrollbar-thumb-slate-700">
+            <nav className="sidebar-nav relative flex-1 overflow-y-auto px-3 py-4 space-y-1 scrollbar-thin scrollbar-thumb-slate-700">
                 {navigation.map((item) => (
                     <PermissionGate key={item.label} permission={item.permission} permissions={item.permissions}>
                         <NavItemComponent item={item} pathname={pathname} badge={item.href === '/approvals' ? pendingCount : 0} />

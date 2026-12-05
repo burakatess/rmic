@@ -24,10 +24,10 @@ export function CalendarWorkflowBar({ workspace, pendingCount, onSubmit, onAppro
     const reopened = status === 'APPLIED' && pendingCount > 0;
     const canSubmit = ['OPEN', 'CHANGES_REQUESTED', 'IN_REVIEW'].includes(status) || reopened;
     return (
-        <section aria-label="Plan durumu" data-testid="calendar-workflow" className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
+        <section aria-label="Plan durumu" data-testid="calendar-workflow" data-status={status} className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
             <ol className="flex flex-wrap items-center gap-1 text-xs">
                 {STEPS.map((step, index) => (
-                    <li key={step.key} className="flex items-center gap-1">
+                    <li key={step.key} aria-current={index === (reopened ? 0 : active) ? 'step' : undefined} className="flex items-center gap-1">
                         <span className={`rounded-full px-2.5 py-1 font-medium ${index === active && !reopened ? 'bg-blue-600 text-white' : index < active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
                             {index + 1}. {step.label}
                         </span>

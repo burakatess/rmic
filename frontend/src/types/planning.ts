@@ -19,6 +19,7 @@ export interface PlanRow {
     retrospectiveReason?: string | null;
     pendingAction: 'ADD' | 'REMOVE' | 'MODIFY' | 'NONE'; versionBehind: boolean; version: number; referenceMonth: number | null;
     frequency: string; freqName: string; months: number[]; counts: number[]; annual: number;
+    testMonths?: number[];
     unit: { hz: number; uyg: number; deg: number; ik: number }; src: { hz: string; uyg: string; deg: string; ik: string };
     secondRequired: boolean; firstUnit: number; unitTotal: number; workload: number; firstWL: number; secondWL: number;
     monthlyWL: number[]; monthlyFirst: number[]; monthlySecond: number[]; missing: string[]; auto: AutomationCalc | null;
