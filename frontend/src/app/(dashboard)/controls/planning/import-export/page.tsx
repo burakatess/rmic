@@ -15,7 +15,6 @@ const ACTION_LABEL: Record<string, string> = { add: 'Yeni', update: 'Güncelleme
 const ACTION_CLASS: Record<string, string> = { add: 'text-emerald-700', update: 'text-blue-700', include: 'text-emerald-700', exclude: 'text-amber-700', deactivate: 'text-amber-700', activate: 'text-blue-700', error: 'font-semibold text-red-700', nochange: 'text-slate-400' };
 const FREQ_LABEL: Record<string, string> = { DAILY: 'Günlük', WEEKLY: 'Haftalık', MONTHLY: 'Aylık', BIMONTHLY: '2 Aylık', QUARTERLY: '3 Aylık', FOUR_MONTHLY: '4 Aylık', SEMI_ANNUAL: '6 Aylık', ANNUAL: 'Yıllık', AD_HOC: 'Arızi' };
 const NATURE_LABEL: Record<string, string> = { PREVENTIVE: 'Önleyici', DETECTIVE: 'Tespit edici', CORRECTIVE: 'Düzeltici' };
-const trDate = (d?: string | null) => (d ? new Date(d).toLocaleDateString('tr-TR') : '');
 
 /** Import ve Export Merkezi — 6 adımlı import sihirbazı, import geçmişi ve dışa aktarımlar. */
 export default function ImportExportPage() {
@@ -96,15 +95,16 @@ function ImportExportContent() {
             let prefill: Record<string, unknown>[] | undefined;
             let links: Record<string, unknown>[] | undefined;
             if (withData && k === 'CONTROL_INVENTORY') {
-                const inv = await planningApi.inventoryExport();
+                const inv = await planningApi.inventoryExport(year);
                 const pn = (g: string, c: string | null) => (c ? ref.params.find((p: any) => p.group === g && p.code === c)?.name ?? c : '');
                 prefill = inv.map((c) => ({
-                    'İşlem Türü': 'GÜNCELLE', 'Kontrol Kodu': c.controlCode, 'Kontrol Tanımı': c.description, 'GMY': c.gmy, 'Direktörlük': c.directorate, 'Birim': c.orgUnit,
+                    'İşlem Türü': 'GÜNCELLE', 'Kontrol Kodu': c.controlCode, 'Kontrol Adı': c.name, 'Kontrol Tanımı': c.description, 'GMY': c.gmy, 'Direktörlük': c.directorate, 'Birim': c.orgUnit,
                     'Kontrol Alanı': pn('ALAN', c.areaCode), 'Kontrol Alt Alanı': pn('ALTALAN', c.subAreaCode), 'Kontrol Türü': pn('TUR', c.kindCode), 'Kontrol Niteliği': NATURE_LABEL[c.nature] ?? '', 'Kontrol Yöntemi': pn('YONTEM', c.methodCode),
                     'Kontrol Sıklığı': FREQ_LABEL[c.frequency] ?? c.frequency, 'Teknik Derinlik': c.technicalDepth ?? '',
                     'Hazırlık Süresi (Saat)': c.prepHours ?? '', 'Uygulama Süresi (Saat)': c.execHours ?? '', 'Değerlendirme Süresi (Saat)': c.evalHours ?? '', 'İkinci Kontrolcü Süresi (Saat)': c.secondReviewHours ?? '',
                     'İkinci Kontrolcü Gerekli': c.secondReviewRequired == null ? '' : c.secondReviewRequired ? 'Evet' : 'Hayır',
                     'Planlanan Aylar': (c.months ?? []).map((m: string) => MONTH_LABELS_TR.indexOf(m) + 1).filter((m: number) => m > 0).join(','),
+                    'Birinci Kontrolcü': c.assignee ?? '', 'İkinci Kontrolcü': c.secondController ?? '',
                     'Test Adımları': c.testSteps ?? '', 'İletişim Kişisi': c.contactPerson, 'Kontrolör Notu': c.notes ?? '',
                     'Mehaz': c.mehaz ?? '', 'Planlama Notu': c.planningNote ?? '',
                 }));
@@ -121,10 +121,10 @@ function ImportExportContent() {
             }
             if (withData && k === 'ANNUAL_PLAN' && data) {
                 prefill = data.rows.filter((r) => r.inScope).map((r) => ({
-                    'İşlem Türü': 'GÜNCELLE', 'Kontrol Kodu': r.controlCode, 'Kontrol Sıklığı': FREQ_LABEL[r.frequency] ?? r.frequency, 'Planlanan Aylar': r.months.join(','),
+                    'İşlem Türü': 'GÜNCELLE', 'Kontrol Kodu': r.code, 'Kontrol Sıklığı': FREQ_LABEL[r.frequency] ?? r.frequency, 'Planlanan Aylar': r.months.join(','),
                     'Teknik Derinlik': (r.yearOverrides.technicalDepth as number) ?? '',
                     'Birinci Kontrolcü': r.assigneeId ? data.lookups.users[r.assigneeId]?.email ?? '' : '', 'İkinci Kontrolcü': r.secondControllerId ? data.lookups.users[r.secondControllerId]?.email ?? '' : '',
-                    'Geçerlilik Başlangıcı': trDate(r.plannedStartDate), 'Geçerlilik Bitişi': trDate(r.plannedEndDate), 'Planlama Notu': r.planningNote ?? '',
+                    'Planlama Notu': r.planningNote ?? '',
                 }));
             }
             await downloadTemplate(k, ref, prefill, links);

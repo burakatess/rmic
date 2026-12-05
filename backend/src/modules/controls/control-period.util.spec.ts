@@ -1,4 +1,4 @@
-import { computeMonthGroup, computeScopePeriods, monthNumbersToLabels } from './control-period.util';
+import { computeMonthGroup, computeScopePeriods, customMonthGroup, monthNumbersToLabels, periodicMonths, scopeMonthsFor } from './control-period.util';
 
 describe('computeMonthGroup', () => {
     it('QUARTERLY — tüm 12 referans ayı doğru gruplar üretir', () => {
@@ -103,8 +103,9 @@ describe('computeScopePeriods — referenceMonth ile genişletme', () => {
         expect(monthly).toHaveLength(12);
         expect(monthly.map(p => p.periodKey)[0]).toBe('M01');
 
-        const daily = computeScopePeriods('DAILY', 2026, { referenceMonth: 5 });
-        expect(daily).toEqual([]);
+        for (const frequency of ['DAILY', 'WEEKLY'] as const) {
+            expect(computeScopePeriods(frequency, 2026, { referenceMonth: 5 })).toEqual(monthly);
+        }
 
         const adhoc = computeScopePeriods('AD_HOC', 2026, { referenceMonth: 5, controlDate: new Date(2026, 3, 15) });
         expect(adhoc[0].periodKey).toBe('ADHOC');
@@ -114,7 +115,6 @@ describe('computeScopePeriods — referenceMonth ile genişletme', () => {
 
 describe('scopeMonthsFor — dönem kaydının uygulama ayları (tek kaynak)', () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { scopeMonthsFor } = require('./control-period.util');
     it('referans ayı olmayan periyodik kontrol sabit test takvimini alır; eski ay listesi kopyalanmaz', () => {
         expect(scopeMonthsFor('QUARTERLY', null, ['Mart', 'Eylül'])).toEqual(['Mart', 'Haziran', 'Eylül', 'Aralık']);
         expect(scopeMonthsFor('SEMI_ANNUAL', null, ['Mart', 'Eylül'])).toEqual(['Haziran', 'Aralık']);
@@ -125,5 +125,29 @@ describe('scopeMonthsFor — dönem kaydının uygulama ayları (tek kaynak)', (
         expect(scopeMonthsFor('SEMI_ANNUAL', 8, [])).toEqual(['Şubat', 'Ağustos']);
         expect(scopeMonthsFor('AD_HOC', null, ['Mayıs'])).toEqual(['Mayıs']);
         expect(scopeMonthsFor('MONTHLY', null, null)).toEqual([]);
+    });
+});
+
+describe('customMonthGroup — takvimde tek tek taşınmış dönemsel aylar (spec 6.2)', () => {
+    it('her pencerede tek ay olan düzensiz dizilimi kabul eder', () => {
+        expect(customMonthGroup('QUARTERLY', ['Şubat', 'Haziran', 'Ağustos', 'Kasım'])).toEqual([2, 6, 8, 11]);
+        expect(customMonthGroup('SEMI_ANNUAL', ['Mart', 'Ekim'])).toEqual([3, 10]);
+    });
+    it('düzenli dizilimi (referans ayla ifade edilebilen) kabul etmez — eski kayıtlar sabit takvimde kalır', () => {
+        expect(customMonthGroup('QUARTERLY', ['Şubat', 'Mayıs', 'Ağustos', 'Kasım'])).toBeNull();
+        expect(customMonthGroup('SEMI_ANNUAL', ['Mart', 'Eylül'])).toBeNull();
+        expect(customMonthGroup('ANNUAL', ['Mayıs'])).toBeNull();
+    });
+    it('pencere ihlali, eksik/fazla ay ve geçersiz adları reddeder', () => {
+        expect(customMonthGroup('QUARTERLY', ['Ocak', 'Mart', 'Ağustos', 'Kasım'])).toBeNull(); // Q1'de iki ay, Q2 boş
+        expect(customMonthGroup('QUARTERLY', ['Şubat', 'Haziran', 'Ağustos'])).toBeNull();
+        expect(customMonthGroup('QUARTERLY', ['Şubat', 'Haziran', 'Ağustos', 'Foo'])).toBeNull();
+        expect(customMonthGroup('MONTHLY', ['Ocak'])).toBeNull();
+    });
+    it('dönem anahtarları ay bazlı (M01..M12) üretilir ve scopeMonthsFor aynı ayları döner', () => {
+        const periods = computeScopePeriods('QUARTERLY', 2026, { selectedMonths: ['Şubat', 'Haziran', 'Ağustos', 'Kasım'] });
+        expect(periods.map(p => p.periodKey)).toEqual(['M02', 'M06', 'M08', 'M11']);
+        expect(scopeMonthsFor('QUARTERLY', null, ['Şubat', 'Haziran', 'Ağustos', 'Kasım'])).toEqual(['Şubat', 'Haziran', 'Ağustos', 'Kasım']);
+        expect(periodicMonths('QUARTERLY', 3, ['Şubat', 'Haziran', 'Ağustos', 'Kasım'])).toEqual([3, 6, 9, 12]); // referans ay önceliklidir
     });
 });

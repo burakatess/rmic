@@ -1,7 +1,7 @@
 import { Transform, Type } from 'class-transformer';
 import {
     IsArray, IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsString,
-    ArrayMaxSize, IsNotEmpty, Max, MaxLength, Min, ValidateIf, ValidateNested,
+    ArrayMaxSize, IsNotEmpty, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested,
 } from 'class-validator';
 import { ControlFrequency } from '@prisma/client';
 
@@ -35,9 +35,20 @@ export class AnnualPlanWorkspaceQueryDto {
     @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) pageSize?: number;
 }
 
+export class PlanMonthAssignmentDto {
+    @IsInt() @Min(1) @Max(12) month: number;
+    @IsString() @IsNotEmpty() @MaxLength(100) assigneeId: string;
+    @IsString() @IsNotEmpty() @MaxLength(100) secondControllerId: string;
+}
+
 export class AnnualPlanDraftItemPatchDto {
     @IsString() controlId: string;
     @IsBoolean() inScope: boolean;
+    @IsOptional() @IsString() @MinLength(10) @MaxLength(1000)
+    retrospectiveReason?: string | null;
+    @IsOptional() @IsArray() @ArrayMaxSize(12)
+    @ValidateNested({ each: true }) @Type(() => PlanMonthAssignmentDto)
+    monthAssignments?: PlanMonthAssignmentDto[];
     @IsOptional() @IsEnum(ControlFrequency) frequency?: ControlFrequency;
     @IsOptional() @IsInt() @Min(1) @Max(12) referenceMonth?: number;
     @IsOptional() @IsArray() @IsString({ each: true }) selectedMonths?: string[];
@@ -89,7 +100,16 @@ export class AnnualPlanAssignmentDecisionDto {
     @IsIn(['REASSIGN', 'KEEP']) action: 'REASSIGN' | 'KEEP';
 }
 
-export class ApplyPlanDto {
+export class PlanApplySelectionDto {
+    @IsOptional() @IsArray() @ArrayMaxSize(1000) @IsString({ each: true }) @MaxLength(100, { each: true })
+    controlIds?: string[];
+}
+
+export class PlanPreviewDto extends PlanApplySelectionDto {
+    @IsOptional() @IsInt() expectedRevision?: number;
+}
+
+export class ApplyPlanDto extends PlanApplySelectionDto {
     @IsInt() expectedRevision: number;
     @IsOptional() @IsArray() @ArrayMaxSize(10000)
     @ValidateNested({ each: true }) @Type(() => AnnualPlanAssignmentDecisionDto)

@@ -108,6 +108,9 @@ async function bootstrap() {
   // Excel'den simülasyon çalışma alanı: tarayıcıda okunan GRC tabloları JSON olarak gelir
   // (≤2000 risk / 10000 kontrol, DTO ile sınırlı). Varsayılan 100 KB yalnız bu uçta büyütülür.
   http.use('/api/risk-simulations/workspaces/import', json({ limit: '10mb' }));
+  // Kontrol envanteri / yıllık plan importu: tarayıcıda okunan satırlar JSON gelir (≤5000 satır, DTO ile
+  // sınırlı). 128 satırlık gerçek bir envanter ~300 KB tutar; 10 MB'lık dosya sınırının JSON karşılığı için 20 MB.
+  http.use('/api/controls/planning/import', json({ limit: '20mb' }));
   http.use(json());
   http.use(urlencoded({ extended: true }));
 

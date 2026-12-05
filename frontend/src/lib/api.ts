@@ -548,7 +548,7 @@ class ApiClient {
     }
 
     async saveTestDraft(testId: string, data: {
-        resultText?: string; evidenceSummary?: string; findingStatus?: string | null;
+        resultText?: string; evidenceSummary?: string; findingStatus?: string | null; actualHours?: number | null;
         stepObservations?: unknown[]; contentVersion: number;
     }) {
         return this.request<any>(`/controls/tests/${testId}/draft`, { method: 'PATCH', body: data });
@@ -669,8 +669,8 @@ class ApiClient {
         return this.listEndpoint('/controls', params);
     }
 
-    async getControl(id: string) {
-        return this.request(`/controls/${id}`);
+    async getControl(id: string, planningYear?: number) {
+        return this.request(`/controls/${id}${planningYear === undefined ? '' : `?planningYear=${planningYear}`}`);
     }
 
     async createControl(data: unknown) {
@@ -764,6 +764,11 @@ class ApiClient {
         return this.request(`/controls/annual-plan/${year}/draft/items${buildQuery(scopeParams)}`, { method: 'POST', body: data });
     }
 
+    /** Spec 5.4 — envanterden yıllık planlama kayıtları (test üretmez, idempotent). */
+    async generateAnnualPlanFromInventory(year: number) {
+        return this.request<{ created: number; alreadyPlanned: number; withAssignments: number; year: number }>(`/controls/annual-plan/${year}/generate-from-inventory?scope=ORG`, { method: 'POST' });
+    }
+
     async bulkAnnualPlanDraftAction(year: number, data: {
         controlIds: string[]; action: 'ADD' | 'REMOVE' | 'ASSIGN'; frequency?: string; selectedMonths?: string[];
         assigneeId?: string; secondControllerId?: string; onlyMissing?: boolean; dryRun?: boolean; expectedRevision: number;
@@ -795,12 +800,12 @@ class ApiClient {
         return this.request(`/controls/annual-plan/${year}/draft/discard`, { method: 'POST' });
     }
 
-    async previewAnnualPlanApply(year: number): Promise<AnnualPlanPreview> {
-        return this.request<AnnualPlanPreview>(`/controls/annual-plan/${year}/preview`, { method: 'POST' });
+    async previewAnnualPlanApply(year: number, controlIds?: string[]): Promise<AnnualPlanPreview> {
+        return this.request<AnnualPlanPreview>(`/controls/annual-plan/${year}/preview`, { method: 'POST', body: controlIds?.length ? { controlIds } : undefined });
     }
 
-    async applyAnnualPlan(year: number, expectedRevision: number, assignmentDecisions: AnnualPlanAssignmentDecision[] = []): Promise<AnnualPlanApplyResult> {
-        return this.request<AnnualPlanApplyResult>(`/controls/annual-plan/${year}/apply`, { method: 'POST', body: { expectedRevision, assignmentDecisions } });
+    async applyAnnualPlan(year: number, expectedRevision: number, assignmentDecisions: AnnualPlanAssignmentDecision[] = [], controlIds?: string[]): Promise<AnnualPlanApplyResult> {
+        return this.request<AnnualPlanApplyResult>(`/controls/annual-plan/${year}/apply`, { method: 'POST', body: { expectedRevision, assignmentDecisions, controlIds } });
     }
 
     async submitAnnualPlan(year: number, expectedRevision: number, note?: string, assignmentDecisions: AnnualPlanAssignmentDecision[] = []) {
@@ -846,6 +851,14 @@ class ApiClient {
     async requestDeletion(entityType: DeletionRequestRow['type'], entityId: string, reason: string) {
         return this.request<{ requested: boolean; message: string }>(`/deletion-requests`, { method: 'POST', body: { entityType, entityId, reason } });
     }
+    /** Toplu kontrol testi silme talebi (seçili ya da filtredeki tüm testler; tek gerekçe, yönetici onayına gider). */
+    async requestBulkTestDeletion(ids: string[], reason: string) {
+        return this.request<{ requested: number; skipped: number; message: string }>(`/deletion-requests/bulk/control-tests`, { method: 'POST', body: { ids, reason } });
+    }
+    /** Bekleyen kontrol testi silme taleplerine toplu karar (yönetici; kendi talepleri atlanır). */
+    async decideBulkTestDeletion(ids: string[], approve: boolean, reason?: string) {
+        return this.request<{ deleted?: number; rejected?: number; skippedOwn: number; skipped: number }>(`/deletion-requests/bulk/control-tests/decide`, { method: 'POST', body: { ids, approve, ...(reason?.trim() ? { reason: reason.trim() } : {}) } });
+    }
     /** Talep eden, silme talebini karar verilmeden önce geri çeker (not isteğe bağlı). */
     async withdrawDeletion(entityType: DeletionRequestRow['type'], entityId: string, note?: string) {
         return this.request<{ withdrawn: boolean }>(`/deletion-requests/${entityType}/${entityId}/withdraw`, { method: 'POST', body: note?.trim() ? { reason: note.trim() } : {} });
@@ -869,6 +882,12 @@ class ApiClient {
     }
     async setTestFindingLinks(testId: string, findingIds: string[]) {
         return this.request<{ findingIds: string[] }>(`/controls/tests/${testId}/finding-links`, { method: 'PUT', body: { findingIds } });
+    }
+
+    async updateAnnualControlMapping(controlId: string, data: {
+        planningYear: number; kind: 'RISK' | 'REGULATION'; targetId: string; linked: boolean; mappingType?: 'PRIMARY' | 'SECONDARY';
+    }) {
+        return this.request<{ linked: boolean }>(`/controls/${controlId}/annual-mappings`, { method: 'PUT', body: data });
     }
 
     async mapControlRisk(controlId: string, riskId: string, mappingType?: string) {

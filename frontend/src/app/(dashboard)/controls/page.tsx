@@ -1,12 +1,12 @@
 'use client';
 
-import { Fragment, useState, useEffect, useMemo, useCallback } from 'react';
+import { Fragment, Suspense, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import api from '@/lib/api';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { useToast } from '@/components/ui/Toast';
-import ScopeAddModal from '@/components/modals/ScopeAddModal';
+import { readPlanningYear } from '@/components/controls/planning/PlanningContext';
 import { PermissionGate } from '@/components/auth/AuthProvider';
 import { FREQUENCY_LABELS } from '@/lib/control-labels';
 import { Button, Modal } from '@/components/ui';
@@ -159,6 +159,11 @@ function Select({ value, onChange, label, options }: {
 // ─── Sayfa ───────────────────────────────────────────────────────────────────
 
 export default function ControlInventoryPage() {
+    return <Suspense><ControlInventory /></Suspense>;
+}
+
+function ControlInventory() {
+    const year = readPlanningYear(useSearchParams());
     const router = useRouter();
     const { success, error: showError } = useToast();
     const { user: currentUser } = useAuth();
@@ -166,6 +171,7 @@ export default function ControlInventoryPage() {
 
     const [controls, setControls] = useState<Control[]>([]);
     const [loading, setLoading] = useState(true);
+    const requestId = useRef(0);
     const [selectedRows, setSelectedRows] = useState<Set<string>>(new Set());
     const [scopeModalOpen, setScopeModalOpen] = useState(false);
     // Seçili kontroller için toplu silme talebi (üst araç çubuğu).
@@ -202,10 +208,12 @@ export default function ControlInventoryPage() {
     const hasColumn = (key: InventoryColumn) => visibleColumns.includes(key);
 
     const fetchControls = useCallback(async () => {
+        const id = ++requestId.current;
         try {
             setLoading(true);
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const result = await api.getControls({ sortBy: 'id', sortOrder: 'asc', inventory: 'true' });
+            const result = await api.getControls({ sortBy: 'id', sortOrder: 'asc', inventory: 'true', planningYear: year });
+            if (id !== requestId.current) return;
             const list = Array.isArray(result) ? result : result.data;
             if (result.pagination?.truncated) showError('Liste sınırına ulaşıldı', `İlk ${list.length} kayıt gösteriliyor. Toplam ${result.pagination.total} kontrol var.`);
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -246,14 +254,15 @@ export default function ControlInventoryPage() {
                 deletionPending: !!c.deletionRequestedAt,
             })));
         } catch (err) {
+            if (id !== requestId.current) return;
             console.error(err);
             showError('Hata', 'Kontroller yüklenemedi.');
         } finally {
-            setLoading(false);
+            if (id === requestId.current) setLoading(false);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
-    useEffect(() => { fetchControls(); }, [fetchControls]);
+    }, [year]);
+    useEffect(() => { setSelectedRows(new Set()); setPage(1); fetchControls(); }, [fetchControls]);
 
     // ── Sekmeler / sayaçlar ────────────────────────────────────────────────────
     const tabFns: Record<TabKey, (c: Control) => boolean> = useMemo(() => ({
@@ -304,7 +313,6 @@ export default function ControlInventoryPage() {
     const openFindings = controls.reduce((s, c) => s + c.openFindingCount, 0);
     const planned = controls.reduce((s, c) => s + c.tests.planned, 0);
     const completed = controls.reduce((s, c) => s + c.tests.completed, 0);
-    const year = controls[0]?.tests.year ?? new Date().getFullYear();
 
     const hasFilter = !!search || Object.values(filters).some(Boolean) || tab !== 'all';
     const clearAll = () => { setSearch(''); setFilters({ directorate: '', frequency: '', owner: '', type: '' }); setTab('all'); setPage(1); };
@@ -348,6 +356,21 @@ export default function ControlInventoryPage() {
         </th>
     );
 
+    const [generating, setGenerating] = useState(false);
+    const generatePlan = async () => {
+        setGenerating(true);
+        try {
+            const result = await api.generateAnnualPlanFromInventory(year);
+            success('Yıllık plan kayıtları hazır', result.created
+                ? `${result.created} kontrol takvime alındı${result.alreadyPlanned ? `, ${result.alreadyPlanned} kontrol zaten planlıydı` : ''}.`
+                : `Tüm kontroller zaten planlı (${result.alreadyPlanned}).`);
+            setScopeModalOpen(false);
+            router.push(`/controls/planning/calendar?year=${year}`);
+        } catch (err) {
+            showError('Plan üretilemedi', err instanceof Error ? err.message : undefined);
+        } finally { setGenerating(false); }
+    };
+
     const tabs: Array<{ key: TabKey; label: string }> = [
         { key: 'all', label: 'Tümü' }, { key: 'active', label: 'Aktif' }, { key: 'overdue', label: 'Test gecikmiş' },
         { key: 'findings', label: 'Bulgulu' }, { key: 'mine', label: 'Benim' },
@@ -363,13 +386,12 @@ export default function ControlInventoryPage() {
                     <p className="mt-1 text-sm text-slate-500">{total} ana kontrol · {year} test dönemi</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                    {selectedRows.size > 0 && (
-                        <PermissionGate permission="control:*">
-                            <button type="button" onClick={() => setScopeModalOpen(true)} className="h-9 px-3.5 rounded-lg border border-blue-300 bg-blue-50 text-[13px] font-medium text-blue-700">
-                                {selectedRows.size} Kontrolü Plan Taslağına Al
-                            </button>
-                        </PermissionGate>
-                    )}
+                    <PermissionGate permission="control:*">
+                        <button type="button" disabled={loading || controls.length === 0} onClick={() => setScopeModalOpen(true)}
+                            className="h-9 px-3.5 rounded-lg border border-blue-300 bg-blue-50 text-[13px] font-medium text-blue-700 disabled:opacity-50">
+                            Yıllık BT İç Kontrol Planını Üret
+                        </button>
+                    </PermissionGate>
                     {canRequestDelete && (
                         <button type="button" onClick={() => { setDeleteReason(''); setDeleteOpen(true); }} disabled={selectedRows.size === 0}
                             title={selectedRows.size === 0 ? 'Silmek istediğiniz kontrolleri listeden seçin' : undefined}
@@ -379,11 +401,11 @@ export default function ControlInventoryPage() {
                         </button>
                     )}
                     <PermissionGate permission="control:*">
-                        <Link href="/controls/planning/import-export" className="inline-flex h-9 items-center rounded-lg border border-slate-300 bg-white px-3.5 text-[13px] font-medium text-slate-700 hover:bg-slate-50">
+                        <Link href={`/controls/planning/import-export?year=${year}`} className="inline-flex h-9 items-center rounded-lg border border-slate-300 bg-white px-3.5 text-[13px] font-medium text-slate-700 hover:bg-slate-50">
                             İçe Aktar
                         </Link>
                     </PermissionGate>
-                    <Link href="/controls/new" className="h-9 px-4 inline-flex items-center rounded-lg bg-blue-600 text-[13px] font-semibold text-white hover:bg-blue-700">+ Yeni Kontrol</Link>
+                    <Link href={`/controls/new?year=${year}`} className="h-9 px-4 inline-flex items-center rounded-lg bg-blue-600 text-[13px] font-semibold text-white hover:bg-blue-700">+ Yeni Kontrol</Link>
                 </div>
             </div>
 
@@ -457,11 +479,11 @@ export default function ControlInventoryPage() {
                                 const nd = next ? dayDiff(next) : null;
                                 const eff = effectivenessLabel[c.effectivenessStatus];
                                 return (
-                                    <tr key={c.id} onClick={() => router.push(`/controls/${c.id}`)} className="group cursor-pointer border-b border-slate-100 hover:bg-slate-50/70">
+                                    <tr key={c.id} onClick={() => router.push(`/controls/${c.id}?year=${year}`)} className="group cursor-pointer border-b border-slate-100 hover:bg-slate-50/70">
                                         <td className="pl-4 py-3" onClick={e => e.stopPropagation()}><input type="checkbox" aria-label={`${c.controlId} seç`} checked={selectedRows.has(c.id)} onChange={() => toggleRow(c.id)} /></td>
-                                        <td className="px-3 py-3 align-top" onClick={e => e.stopPropagation()}><Link href={`/controls/${c.id}`} className="font-mono text-[11.5px] font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded px-1.5 py-0.5 whitespace-nowrap hover:bg-blue-50 hover:text-blue-700">{c.controlId}</Link></td>
+                                        <td className="px-3 py-3 align-top" onClick={e => e.stopPropagation()}><Link href={`/controls/${c.id}?year=${year}`} className="font-mono text-[11.5px] font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded px-1.5 py-0.5 whitespace-nowrap hover:bg-blue-50 hover:text-blue-700">{c.controlId}</Link></td>
                                         <td className="min-w-56 max-w-[30rem] px-3 py-3">
-                                            <Link href={`/controls/${c.id}`} title={c.description || undefined} onClick={e => e.stopPropagation()}
+                                            <Link href={`/controls/${c.id}?year=${year}`} title={c.description || undefined} onClick={e => e.stopPropagation()}
                                                 className="line-clamp-2 font-semibold text-slate-900 hover:text-blue-700">{c.description || '—'}</Link>
                                         </td>
                                         {hasColumn('gmy') && <td className="px-3 py-3 whitespace-nowrap">{c.gmy || '—'}</td>}
@@ -528,7 +550,7 @@ export default function ControlInventoryPage() {
                                         <td className="px-3 py-3 text-right" onClick={e => e.stopPropagation()}>
                                             <div className="flex items-center justify-end gap-2">
                                                 {c.deletionPending && <span className="text-[11px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5 whitespace-nowrap" title="Yönetici onayı bekleniyor">Silme onayı bekliyor</span>}
-                                                <Link href={`/controls/${c.id}/edit`} title="Düzenle" className="text-[12px] font-medium text-slate-400 hover:text-blue-600">Düzenle</Link>
+                                                <Link href={`/controls/${c.id}/edit?year=${year}`} title="Düzenle" className="text-[12px] font-medium text-slate-400 hover:text-blue-600">Düzenle</Link>
                                             </div>
                                         </td>
                                     </tr>
@@ -554,15 +576,22 @@ export default function ControlInventoryPage() {
                 </div>
             </section>
 
-            <ScopeAddModal
-                open={scopeModalOpen}
-                onClose={() => setScopeModalOpen(false)}
-                controlIds={Array.from(selectedRows)}
-                onSuccess={year => { setSelectedRows(new Set()); router.push(`/controls/annual-plan?year=${year}`); }}
-            />
+            <Modal open={scopeModalOpen} onClose={() => { if (!generating) setScopeModalOpen(false); }} size="md"
+                title={`${year} Yıllık BT İç Kontrol Planını Üret`}
+                description="Seçili yılın envanterindeki aktif kontroller Yıllık Kontrol Takvimi'ne alınır. Bu adımda kontrol testi oluşturulmaz."
+                footer={<div className="flex justify-end gap-2">
+                    <Button variant="outline" size="sm" onClick={() => setScopeModalOpen(false)} disabled={generating}>Vazgeç</Button>
+                    <Button size="sm" loading={generating} onClick={generatePlan} data-testid="generate-annual-plan-confirm">Planı üret ve takvime git</Button>
+                </div>}>
+                <ul className="list-disc space-y-1 pl-5 text-sm text-slate-700">
+                    <li>Kontroller {year}-BTK-XXXX planlama koduyla takvime alınır; envanterdeki ana kod (BTK-XXXX) değişmez.</li>
+                    <li>Aylar kontrol periyoduna göre varsayılan olarak dağıtılır; kontrolcüler önceki yıldan veya kontrol tanımından gelir.</li>
+                    <li>Daha önce planlanmış kontroller korunur; yalnız eksik olanlar eklenir. Tekrar çalıştırmak mükerrer kayıt oluşturmaz.</li>
+                </ul>
+            </Modal>
             <Modal open={deleteOpen} onClose={() => !deleting && setDeleteOpen(false)} size="md"
                 title={`${selectedRows.size} kontrol için silme talebi`}
-                description="Yalnız geçmişi olmayan kontrol silinebilir (başlamış/tamamlanmış testi, bulgusu veya aksiyonu yok); öyleyse kontrolü pasifleştirin. Talep yönetici onayına gider; onaylanınca başlamamış testler ve dönem kontrolleri iptal edilir, kayıt denetim için korunur."
+                description="Altında test olsa da kontrol silinebilir; yalnız bulgusu veya aksiyonu olan kontrol silinmez (onu pasifleştirin). Talep yönetici onayına gider; onaylanınca kontrolün tüm testleri (durumu ne olursa olsun) ve dönem kontrolleri iptal edilir, kayıtlar denetim için korunur."
                 footer={<div className="flex justify-end gap-2">
                     <Button variant="outline" size="sm" onClick={() => setDeleteOpen(false)} disabled={deleting}>Vazgeç</Button>
                     <Button variant="danger" size="sm" loading={deleting} disabled={!deleteReason.trim()} onClick={submitDeleteRequests}>Silme talebi gönder</Button>

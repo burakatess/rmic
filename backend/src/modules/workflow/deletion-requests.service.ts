@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma';
-import { AccessScopeService, type AccessActor } from '../../common/services/access-scope.service';
+import { AccessScopeService, controlTestWhere, type AccessActor } from '../../common/services/access-scope.service';
 import { matchesPermission } from '../../common/util/permission-match';
 import { ControlsService } from '../controls/controls.service';
 import { ControlScopeService } from '../controls/control-scope.service';
@@ -50,21 +50,19 @@ export async function riskDeletionBlockers(type: RiskDeletionEntity, id: string,
 }
 type PrismaLikeRisk = Pick<PrismaService, 'finding' | 'action' | 'riskControlRisk' | 'riskAction' | 'riskActionRisk'>;
 
-type Db = Pick<PrismaService, 'controlTest' | 'finding' | 'action'>;
+type Db = Pick<PrismaService, 'finding' | 'action'>;
 
 /**
- * Kontrol silme engelleri (kullanıcı kararı 2026-11): yalnız geçmişi olmayan kontrol silinebilir.
- * Başlamış/tamamlanmış/onaylı test, bulgu veya aksiyon varsa silinmez — kontrol pasifleştirilir.
- * Başlamamış (BEKLIYOR) testler ve iptal/kapsam dışı testler engel değildir.
+ * Kontrol silme engelleri. Kullanıcı kararı 2026-12-04: testler (başlamış/onaylı dahil) artık engel
+ * değildir — onayda kontrolle birlikte iptal edilip "silindi" işaretlenir. Bulgu ve aksiyon denetim
+ * geçmişidir ve engel olarak kalır (kontrol doğrudan ya da testi üzerinden bağlı bulgu).
  */
 export async function controlDeletionBlockers(controlId: string, db: Db): Promise<string[]> {
-    const [tests, findings, actions] = await Promise.all([
-        db.controlTest.count({ where: { controlId, deletedAt: null, status: { notIn: ['BEKLIYOR', 'IPTAL', 'KAPSAM_DISI'] } } }),
-        db.finding.count({ where: { controlId, deletedAt: null } }),
+    const [findings, actions] = await Promise.all([
+        db.finding.count({ where: { deletedAt: null, OR: [{ controlId }, { controlTest: { controlId } }] } }),
         db.action.count({ where: { controlId, deletedAt: null } }),
     ]);
     const out: string[] = [];
-    if (tests) out.push(`${tests} başlamış/tamamlanmış test`);
     if (findings) out.push(`${findings} bulgu`);
     if (actions) out.push(`${actions} aksiyon`);
     return out;
@@ -368,6 +366,92 @@ export class DeletionRequestsService {
         });
     }
 
+    /**
+     * Toplu kontrol testi silme talebi (kullanıcı kararı 2026-12-04: "seçilileri / tümünü sil";
+     * onaylı silme korunur). Erişim kapsamı dışındaki, silinmiş ya da zaten talepli testler atlanır.
+     */
+    async requestBulkTests(ids: string[], reason: string, actor: AccessActor) {
+        if (!reason?.trim()) throw new BadRequestException('Silme gerekçesi zorunludur.');
+        const unique = [...new Set(ids)];
+        if (!unique.length) throw new BadRequestException('Silinecek test seçilmedi.');
+        const ctx = await this.scope.context(actor);
+        if (!(this.isManager(actor) || matchesPermission(ctx.permissions, 'control:test') || matchesPermission(ctx.permissions, 'test:execute'))) {
+            throw new ForbiddenException('Silme talebi oluşturma yetkiniz yok.');
+        }
+        const scope = controlTestWhere(ctx);
+        const eligible = await this.prisma.controlTest.findMany({
+            where: { AND: [{ id: { in: unique }, deletedAt: null, deletionRequestedAt: null }, ...(scope ? [scope] : [])] },
+            select: { id: true },
+        });
+        const eligibleIds = eligible.map(t => t.id);
+        if (!eligibleIds.length) throw new ConflictException('Seçilen testlerin hiçbiri için silme talebi açılamadı (silinmiş, zaten talepli veya erişiminiz dışında).');
+        const now = new Date();
+        return this.prisma.$transaction(async (tx) => {
+            const res = await tx.controlTest.updateMany({
+                where: { id: { in: eligibleIds }, deletedAt: null, deletionRequestedAt: null },
+                data: { deletionRequestedById: actor.id, deletionRequestedAt: now, deletionReason: reason.trim(), deletionRejectionReason: null, deletionDecidedById: null, deletionDecidedAt: null },
+            });
+            if (res.count !== eligibleIds.length) throw new ConflictException('Testler bu sırada değişti; sayfayı yenileyin.');
+            await tx.auditLog.createMany({
+                data: eligibleIds.map(entityId => ({ userId: actor.id, action: 'DELETE_REQUEST', entityType: 'ControlTest', entityId, newValue: { reason: reason.trim(), bulk: true, bulkCount: eligibleIds.length } })),
+            });
+            return {
+                requested: eligibleIds.length, skipped: unique.length - eligibleIds.length,
+                message: `${eligibleIds.length} test için silme talebi yönetici onayına gönderildi; onaylanana kadar testler mevcut haliyle kalır.`,
+            };
+        });
+    }
+
+    /**
+     * Bekleyen kontrol testi silme taleplerine toplu karar (yönetici; talep eden kendi talebine karar veremez —
+     * bu kayıtlar atlanır). Onay: test IPTAL + silindi; ret: talep kapanır. Tek işlem, kayıt başına denetim izi.
+     */
+    async decideBulkTests(ids: string[], approve: boolean, reason: string | undefined, actor: AccessActor) {
+        if (!this.isManager(actor)) throw new ForbiddenException('Silme taleplerini yalnız yönetici rolü onaylar veya reddeder.');
+        if (!approve && !reason?.trim()) throw new BadRequestException('Ret gerekçesi zorunludur.');
+        const unique = [...new Set(ids)];
+        if (!unique.length) throw new BadRequestException('Karar verilecek talep seçilmedi.');
+        const rows = await this.prisma.controlTest.findMany({ where: { id: { in: unique }, deletedAt: null, deletionRequestedAt: { not: null } } });
+        const own = rows.filter(r => r.deletionRequestedById === actor.id).length;
+        const decidable = rows.filter(r => r.deletionRequestedById !== actor.id);
+        if (!decidable.length) throw new ConflictException(own ? 'Kendi silme taleplerinize karar veremezsiniz.' : 'Seçilen kayıtlarda bekleyen silme talebi yok.');
+        const now = new Date();
+        return this.prisma.$transaction(async (tx) => {
+            if (!approve) {
+                const res = await tx.controlTest.updateMany({
+                    where: { id: { in: decidable.map(r => r.id) }, deletedAt: null, deletionRequestedAt: { not: null } },
+                    data: { deletionRequestedAt: null, deletionRequestedById: null, deletionRejectionReason: reason!.trim(), deletionDecidedById: actor.id, deletionDecidedAt: now },
+                });
+                if (res.count !== decidable.length) throw new ConflictException('Talepler bu sırada değişti; sayfayı yenileyin.');
+                await tx.auditLog.createMany({
+                    data: decidable.map(r => ({ userId: actor.id, action: 'DELETE_REJECT', entityType: 'ControlTest', entityId: r.id, newValue: { requestedBy: r.deletionRequestedById, requestReason: r.deletionReason, rejectionReason: reason!.trim(), bulk: true } })),
+                });
+                return { rejected: decidable.length, skippedOwn: own, skipped: unique.length - rows.length };
+            }
+            const recalc = new Set<string>();
+            for (const r of decidable) {
+                const decisionReason = `Silme onaylandı: ${r.deletionReason ?? ''}`.trim();
+                const res = await tx.controlTest.updateMany({
+                    where: { id: r.id, deletedAt: null, deletionRequestedAt: { not: null } },
+                    data: {
+                        status: 'IPTAL', deletedAt: now, deletedById: actor.id, deletionDecidedById: actor.id, deletionDecidedAt: now,
+                        cancelledAt: r.cancelledAt ?? now, cancelledById: r.cancelledById ?? actor.id, cancelReason: r.cancelReason ?? decisionReason,
+                    },
+                });
+                if (res.count !== 1) throw new ConflictException('Talepler bu sırada değişti; sayfayı yenileyin.');
+                if (r.status === 'ONAYLANDI') recalc.add(r.controlId);
+                if (r.status !== 'IPTAL' && r.status !== 'KAPSAM_DISI') {
+                    await logTransition(tx, { entityType: 'CONTROL_TEST', entityId: r.id, action: 'CANCEL', from: testStage(r.status), to: 'IPTAL', userId: actor.id, reason: decisionReason });
+                }
+            }
+            for (const controlId of recalc) await this.controls.recalculateControlSummaryPublic(controlId, tx);
+            await tx.auditLog.createMany({
+                data: decidable.map(r => ({ userId: actor.id, action: 'DELETE_APPROVE', entityType: 'ControlTest', entityId: r.id, oldValue: { status: r.status }, newValue: { requestedBy: r.deletionRequestedById, requestedAt: r.deletionRequestedAt, reason: r.deletionReason, bulk: true } })),
+            });
+            return { deleted: decidable.length, skippedOwn: own, skipped: unique.length - rows.length };
+        });
+    }
+
     /** Kontrol silme talebi: kontrol oluşturabilen roller açar; geçmişi olan kontrol için talep açılmaz. */
     private async requestControlDeletion(id: string, reason: string, actor: AccessActor) {
         if (!EXEC_ROLES.has(String(actor.role ?? ''))) throw new ForbiddenException('Kontrol silme talebi oluşturma yetkiniz yok.');
@@ -375,7 +459,7 @@ export class DeletionRequestsService {
         if (row.deletionRequestedAt) throw new ConflictException('Bu kontrol için zaten bekleyen bir silme talebi var.');
         const blockers = await controlDeletionBlockers(id, this.prisma);
         if (blockers.length) {
-            throw new ConflictException(`Kontrol silinemez: ${blockers.join(', ')} var. Geçmişi olan kontrol silinmez; bunun yerine pasifleştirin.`);
+            throw new ConflictException(`Kontrol silinemez: ${blockers.join(', ')} var. Bulgu veya aksiyonu olan kontrol silinmez; bunun yerine pasifleştirin.`);
         }
         return this.prisma.$transaction(async (tx) => {
             const res = await tx.control.updateMany({
@@ -403,10 +487,17 @@ export class DeletionRequestsService {
                 data: { deletedAt: now, deletedById: actor.id, deletionDecidedById: actor.id, deletionDecidedAt: now },
             });
             if (claim.count !== 1) throw new ConflictException('Kayıt bu sırada değişti; sayfayı yenileyin.');
+            // Kontrolün tüm testleri (başlamış/onaylı dahil) iptal + "silindi"; kayıtlar ve geçmişleri korunur.
+            const liveTests = await tx.controlTest.findMany({ where: { controlId: id, deletedAt: null }, select: { id: true, status: true } });
+            const cancelReason = `Kontrol silindi: ${row.deletionReason ?? ''}`.trim();
             const cancelled = await tx.controlTest.updateMany({
-                where: { controlId: id, deletedAt: null, status: 'BEKLIYOR' },
-                data: { status: 'IPTAL', deletedAt: now, deletedById: actor.id, cancelledAt: now, cancelledById: actor.id, cancelReason: `Kontrol silindi: ${row.deletionReason ?? ''}`.trim() },
+                where: { controlId: id, deletedAt: null },
+                data: { status: 'IPTAL', deletedAt: now, deletedById: actor.id, cancelledAt: now, cancelledById: actor.id, cancelReason,
+                    deletionRequestedAt: null, deletionRequestedById: null, deletionReason: null },
             });
+            for (const t of liveTests.filter(t => t.status !== 'IPTAL' && t.status !== 'KAPSAM_DISI')) {
+                await logTransition(tx, { entityType: 'CONTROL_TEST', entityId: t.id, action: 'CANCEL', from: testStage(t.status as any), to: 'IPTAL', userId: actor.id, reason: cancelReason });
+            }
             const scopes = await tx.controlYearScope.updateMany({
                 where: { controlId: id, status: 'ACTIVE' },
                 data: { status: 'REMOVED', removedAt: now, removedById: actor.id, removalReason: `Kontrol silindi: ${row.deletionReason ?? ''}`.trim() },
@@ -421,7 +512,7 @@ export class DeletionRequestsService {
                     oldValue: { controlId: row.controlId, name: row.name, status: row.status, riskMappings },
                     newValue: {
                         requestedBy: row.deletionRequestedById, requestedAt: row.deletionRequestedAt, reason: row.deletionReason, note: reason,
-                        cancelledTests: cancelled.count, removedScopes: scopes.count, removedDraftItems: draftItems.count, removedSourceMappings: sourceMappings.count,
+                        cancelledTests: cancelled.count, cancelledTestStatuses: liveTests.reduce<Record<string, number>>((acc, t) => { acc[t.status] = (acc[t.status] ?? 0) + 1; return acc; }, {}), removedScopes: scopes.count, removedDraftItems: draftItems.count, removedSourceMappings: sourceMappings.count,
                     },
                 },
             });

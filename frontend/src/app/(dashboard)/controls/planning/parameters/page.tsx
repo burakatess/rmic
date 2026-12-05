@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, ConfirmDialog, Modal, Tabs } from '@/components/ui';
 import { useToast } from '@/components/ui/Toast';
@@ -14,7 +15,7 @@ const inp = 'w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm';
 /** Parametre Yönetimi — yıl bazlı parametre setleri, resmî tatiller, planlama yılları ve birimler. Her değişiklik yetki + denetim izine tabidir. */
 export default function ParametersPage() {
     const { year, years, reload, reloadYears } = usePlanning();
-    const [tab, setTab] = useState('params');
+    const [tab, setTab] = useState(useSearchParams().get('tab') === 'years' ? 'years' : 'params');
     const selectedYear = years.find(item => item.year === year);
     return (
         <>
@@ -25,7 +26,7 @@ export default function ParametersPage() {
                     <p className="mt-1 text-slate-700">Yılın parametreleri Yıllık BT İç Kontrol Planı ile birlikte onaylanır. Onayda kullanılan değerler plan revizyonuna kaydedilir.</p>
                     {selectedYear?.locked && <p className="mt-1 text-xs font-medium text-slate-700">Bu yılın parametreleri ve tatil takvimi kilitli.</p>}
                 </div>
-                <Link href={`/controls/annual-plan?year=${year}`} className="font-semibold text-blue-700 hover:underline">Yıllık plan ve onay işlemlerini aç →</Link>
+                <Link href={`/controls/planning/calendar?year=${year}`} className="font-semibold text-blue-700 hover:underline">Takvim ve onay işlemlerini aç →</Link>
             </div>
             <Tabs activeTab={tab} onChange={setTab} className="mb-5" tabs={[{ key: 'params', label: 'Planlama parametreleri' }, { key: 'holidays', label: 'Resmî tatiller' }, { key: 'years', label: 'Planlama yılları' }, { key: 'units', label: 'Birimler' }]} />
             {tab === 'params' && <ParamsTab key={year} onChange={reload} />}

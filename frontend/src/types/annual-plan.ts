@@ -118,6 +118,7 @@ export interface AnnualPlanConflict {
 }
 
 export interface AnnualPlanPreview {
+    retrospectivePlans?: { controlId: string; code?: string; reason: string }[];
     savedAssignmentDecisions?: AnnualPlanAssignmentDecision[];
     toAdd: { controlId: string; controlCode: string; name: string; frequency: string; periodCount: number; assigneeId: string | null; secondControllerId: string | null }[];
     toRemove: { controlId: string; controlCode: string; name: string }[];
@@ -132,7 +133,7 @@ export interface AnnualPlanPreview {
     assignmentBlocked: { controlId: string; controlCode: string; name: string }[];
     /** Uyarı: kapsama alınıyor ama bu yıl kalan dönemi olmadığı için görev oluşmayacak. */
     noUpcomingTasks?: { controlId: string; controlCode: string; name: string; frequency: string }[];
-    taskSummary: { toCreate: number; toCancel: number; protectedCount: number };
+    taskSummary: { toCreate: number; toCancel: number; protectedCount: number; moved?: number };
     blocked: boolean;
 }
 

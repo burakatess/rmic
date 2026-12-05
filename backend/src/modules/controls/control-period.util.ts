@@ -81,10 +81,33 @@ export const FIXED_CALENDAR_MONTHS: Partial<Record<ControlFrequency, number[]>> 
  */
 export function scopeMonthsFor(frequency: ControlFrequency | string, referenceMonth: number | null | undefined, selectedMonths: string[] | null | undefined): string[] {
     const f = frequency as ControlFrequency;
-    if (usesReferenceMonth(f)) {
-        return monthNumbersToLabels(referenceMonth != null ? computeMonthGroup(f, referenceMonth) : FIXED_CALENDAR_MONTHS[f]!);
-    }
+    if (usesReferenceMonth(f)) return monthNumbersToLabels(periodicMonths(f, referenceMonth, selectedMonths));
     return selectedMonths ?? [];
+}
+
+/**
+ * Takvimde tek tek taşınmış dönemsel aylar (2026-12, spec 6.2): her takvim penceresinde
+ * (3 aylıkta Oca–Mar, Nis–Haz…; 6 aylıkta Oca–Haz, Tem–Ara) TAM BİR ay ve dizilim tek bir
+ * referans ayla ifade EDİLEMEZ (ör. 3 aylık Şub/Haz/Ağu/Kas). Düzenli dizilim referans ayla
+ * saklanır; bu yüzden referans ayı olmayan eski kayıtların düzenli selectedMonths değerleri
+ * (ör. Mart/Eylül) burada eşleşmez ve sabit takvime düşmeye devam eder.
+ */
+export function customMonthGroup(frequency: ControlFrequency | string, selectedMonths: string[] | null | undefined): number[] | null {
+    const interval = REFERENCE_MONTH_INTERVAL[frequency as ControlFrequency];
+    if (!interval || !selectedMonths?.length) return null;
+    const months = [...new Set(selectedMonths.map(label => TURKISH_MONTH_INDEX[label]))]
+        .filter((index): index is number => index !== undefined).map(index => index + 1).sort((a, b) => a - b);
+    if (months.length !== selectedMonths.length || months.length !== 12 / interval) return null;
+    const windows = new Set(months.map(month => Math.floor((month - 1) / interval)));
+    if (windows.size !== months.length) return null;
+    const regular = computeMonthGroup(frequency as ControlFrequency, months[0]);
+    return regular.length === months.length && regular.every((month, index) => month === months[index]) ? null : months;
+}
+
+/** Dönemsel kontrolün uygulama ayları: referans ay grubu → takvimde serbest yerleştirilmiş aylar → sabit dönem sonu ayları. */
+export function periodicMonths(frequency: ControlFrequency, referenceMonth: number | null | undefined, selectedMonths?: string[] | null): number[] {
+    if (referenceMonth != null) return computeMonthGroup(frequency, referenceMonth);
+    return customMonthGroup(frequency, selectedMonths) ?? FIXED_CALENDAR_MONTHS[frequency]!;
 }
 
 /**
@@ -135,8 +158,8 @@ export function computeScopePeriods(
     // takvim dalları AYNEN çalışmaya devam eder — geriye dönük uyumluluk korunur.
     // 2 aylık / 4 aylık (2026-12) eski kayıt taşımaz: referans ay yoksa dönem sonu ayları, her zaman M-anahtarları.
     const isNewInterval = frequency === 'BIMONTHLY' || frequency === 'FOUR_MONTHLY';
-    if ((opts.referenceMonth != null && usesReferenceMonth(frequency)) || isNewInterval) {
-        const months = opts.referenceMonth != null ? computeMonthGroup(frequency, opts.referenceMonth) : FIXED_CALENDAR_MONTHS[frequency]!;
+    if ((usesReferenceMonth(frequency) && (opts.referenceMonth != null || customMonthGroup(frequency, opts.selectedMonths))) || isNewInterval) {
+        const months = periodicMonths(frequency, opts.referenceMonth, opts.selectedMonths);
         const groupLabel = FREQ_GROUP_LABEL_TR[frequency];
         return months.map(m => ({
             periodKey: `M${m.toString().padStart(2, '0')}`,
@@ -176,6 +199,8 @@ export function computeScopePeriods(
             }
             return periods;
         }
+        case 'DAILY':
+        case 'WEEKLY':
         case 'MONTHLY': {
             const periods: ScopePeriod[] = [];
             for (let m = 0; m < 12; m++) {
@@ -189,20 +214,6 @@ export function computeScopePeriods(
             }
             return periods;
         }
-        case 'WEEKLY': {
-            const fridays = getFridaysInYear(year);
-            return fridays.map((f, idx) => ({
-                periodKey: `W${(idx + 1).toString().padStart(2, '0')}`,
-                periodLabel: `${year} — Hafta ${idx + 1} (${f.toLocaleDateString('tr-TR')})`,
-                start: f,
-                end: endOfDay(f),
-                targetDate: f,
-            }));
-        }
-        case 'DAILY':
-            // Günlük kontroller için otomatik dönem/task üretilmez (legacy davranışla
-            // aynı — aşırı task patlaması riski, bkz. plan "Bilinçli Varsayımlar").
-            return [];
         case 'AD_HOC':
         default: {
             // Tekil tarih: scope.controlDate > selectedMonths[0] (son iş günü) > yılın son iş günü

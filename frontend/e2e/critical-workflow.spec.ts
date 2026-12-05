@@ -14,11 +14,37 @@ async function login(page: import('@playwright/test').Page, email = EMAIL) {
         return;
     }
     await page.getByPlaceholder('ornek@sirket.com').fill(email);
-    await page.getByPlaceholder('••••••••').fill(PASSWORD);
+    await page.getByLabel('Şifre').fill(PASSWORD);
     await page.getByRole('button', { name: 'Giriş Yap' }).click();
     await expect.poll(() => page.evaluate(() => Boolean(localStorage.getItem('accessToken'))).catch(() => false), { timeout: 30_000 }).toBe(true);
     tokenCache.set(email, (await page.evaluate(() => localStorage.getItem('accessToken')))!);
 }
+
+test('kapalı yan menü bölümü bağlantılar için boşluk bırakmaz', async ({ page }) => {
+    await login(page);
+    await page.goto('/approvals');
+
+    const sidebar = page.locator('aside nav');
+    await sidebar.locator('summary').filter({ hasText: /^Kontrol Yönetimi$/ }).click();
+    const planning = sidebar.locator('summary').filter({ hasText: /^Planlama$/ });
+    const capacity = sidebar.locator('summary').filter({ hasText: /^Kapasite & Analiz$/ });
+    const links = planning.locator('xpath=following-sibling::ul');
+    const gap = () => capacity.evaluate(summary => {
+        const previous = summary.closest('li')?.previousElementSibling?.querySelector('summary');
+        return previous ? summary.getBoundingClientRect().top - previous.getBoundingClientRect().bottom : Infinity;
+    });
+
+    await expect(links).toHaveCSS('display', 'none');
+    await expect.poll(gap).toBeLessThan(12);
+
+    await planning.press('Enter');
+    await expect(links.getByRole('link', { name: 'Yıllık Kontrol Takvimi' })).toBeVisible();
+    await expect.poll(gap).toBeGreaterThan(100);
+
+    await planning.press('Enter');
+    await expect(links).toHaveCSS('display', 'none');
+    await expect.poll(gap).toBeLessThan(12);
+});
 
 test('oturum açar ve yeni bulguda yalnız KZ/KD seçeneklerini gösterir', async ({ page }) => {
     await login(page);
@@ -116,16 +142,16 @@ test('tek kontrol testine bağlı birden fazla bulgu kontrol detayında birlikte
     await expect(page.getByText('2026.BT.PW02', { exact: true }).first()).toBeVisible();
 });
 
-test('yıllık planda filtreliyken tümünü seç yalnız görünür satırları seçer', async ({ page }) => {
+test('takvimde filtreliyken tümünü seç yalnız görünür satırları seçer', async ({ page }) => {
     await login(page);
-    await page.goto('/controls/annual-plan?year=2026');
-    const search = page.getByPlaceholder('Kod veya tanım ara...');
+    await page.goto('/controls/planning/calendar?year=2026');
+    const search = page.getByLabel('Kontrol ara');
     await search.fill('E2E BT Dışı Kontrol');
     await expect(page.getByRole('row').filter({ hasText: 'E2E BT Dışı Kontrol' })).toHaveCount(1);
     await expect(page.getByRole('row').filter({ hasText: 'E2E Test Kontrolü' })).toHaveCount(0);
 
-    await page.locator('table').first().locator('thead input[type="checkbox"]').check();
-    await expect(page.getByText('1 seçili', { exact: true })).toBeVisible();
+    await page.getByRole('table').filter({ hasText: 'E2E BT Dışı Kontrol' }).locator('thead input[type="checkbox"]').check();
+    await expect(page.getByText('1 kontrol seçildi', { exact: true })).toBeVisible();
 });
 
 test('ay ve direktörlük filtresiyle ekrandaki bulgular Excel dışa aktarımıyla aynıdır', async ({ page }) => {
@@ -172,9 +198,9 @@ test('yeni kontrol formu zorunlu alanları doğrular ve Unicode içerikle kayıt
     await login(page);
     await page.goto('/controls/new');
     await page.getByRole('button', { name: 'Kaydet', exact: true }).click();
-    await expect(page.getByText('Kontrol Kodu zorunludur.')).toBeVisible();
+    await expect(page.getByText('Lütfen kontrol tanımını yazın.')).toBeVisible();
 
-    await page.getByPlaceholder('BTK.0001').fill('BTK.9090');
+    await page.getByLabel('Kontrol adı').fill('Unicode kontrolü');
     await page.getByPlaceholder('Kontrolün kapsamı ve amacını detaylandırın...').fill('İş sürekliliği, erişim ve bütünlük kontrolü — ğüşöçıİ');
     await page.getByPlaceholder('Kontrolün dayandığı mevzuat maddesi, madde numarası ve yönetmelik adları...').fill('CBDDO Bilgi ve İletişim Güvenliği Rehberi');
     await page.getByPlaceholder(/1\. Test kanıtını/).fill('1. Kanıtı doğrula\n2. Sonucu kaydet');
@@ -182,8 +208,8 @@ test('yeni kontrol formu zorunlu alanları doğrular ve Unicode içerikle kayıt
     await page.getByPlaceholder('Planlama veya icraya yönelik ek notlar...').fill('Türkçe karakterli otomasyon kaydı.');
     await page.getByRole('button', { name: 'Kaydet', exact: true }).click();
 
-    await expect(page).toHaveURL(/\/controls$/);
-    await expect(page.getByRole('row').filter({ hasText: 'BTK.9090' })).toHaveCount(1);
+    await expect(page).toHaveURL(/\/controls\?year=\d{4}$/);
+    await expect(page.getByRole('row').filter({ hasText: 'İş sürekliliği, erişim ve bütünlük kontrolü' })).toHaveText(/BTK-\d{4,}/);
 });
 
 test('aksiyon listeleri sorumlu kullanıcı ve gecikme filtresine göre ayrılır', async ({ page }) => {
@@ -268,37 +294,30 @@ test('onaylı kontrol testinde kanıt görünür ve değiştirme arayüzü kilit
     await expect(page.getByText(/Kanıt Yükle/)).toHaveCount(0);
 });
 
-test('yıllık plan kaydedilmiş taslağı yeniden açar ve geri alırken dönem kayıtlarını korur', async ({ page }) => {
+test('takvim kaydedilmiş taslağı yeniden açar ve geri alırken dönem kayıtlarını korur', async ({ page }) => {
     await login(page);
-    await page.goto('/controls/annual-plan?year=2026&scope=ORG');
-    await expect(page.getByText('Değişiklik Var', { exact: true })).toBeVisible();
-    await expect(page.getByRole('row').filter({ hasText: 'E2E BT Dışı Kontrol' })).toContainText('Değişti');
-
+    await page.goto('/controls/planning/calendar?year=2026');
+    const row = page.getByRole('row').filter({ hasText: 'E2E BT Dışı Kontrol' });
+    await expect(row.getByRole('cell', { name: '3 Aylık', exact: true })).toBeVisible();
     await page.reload();
-    await expect(page.getByText('Değişiklik Var', { exact: true })).toBeVisible();
-    await expect(page.getByRole('row').filter({ hasText: 'E2E BT Dışı Kontrol' })).toContainText('Değişti');
+    await expect(row.getByRole('cell', { name: '3 Aylık', exact: true })).toBeVisible();
 
-    page.once('dialog', dialog => dialog.accept());
-    await page.getByRole('button', { name: 'Değişiklikleri Geri Al' }).click();
-    await expect(page.getByText('Değişiklik Var', { exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Kaydedilmiş taslağı geri al' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Taslağı geri al', exact: true }).click();
+    await expect(row.getByRole('cell', { name: 'Aylık', exact: true })).toBeVisible();
     await expect(page.getByRole('row').filter({ hasText: 'E2E Test Kontrolü' })).toBeVisible();
-    await expect(page.getByRole('row').filter({ hasText: 'E2E BT Dışı Kontrol' })).toBeVisible();
 });
 
-test('yıllık planda iki seçili dönem kontrolüne toplu kontrolcü atanır', async ({ page }) => {
+test('takvimde iki seçili dönem kontrolüne toplu kontrolcü atanır', async ({ page }) => {
     await login(page);
-    await page.goto('/controls/annual-plan?year=2026&scope=ORG');
-    await page.getByRole('button', { name: /Yıllık Takvim ve Atamalar/ }).click();
-    // Sayfada Kontrolcü İş Yükü tabloları da var; atama tablosu satır içeriğiyle bulunur.
-    const table = page.locator('table').filter({ hasText: 'E2E Test Kontrolü' }).first();
-    await expect(table.getByRole('row').filter({ hasText: 'E2E Test Kontrolü' })).toBeVisible();
-    await expect(table.getByRole('row').filter({ hasText: 'E2E BT Dışı Kontrol' })).toBeVisible();
-    await table.locator('thead input[type="checkbox"]').check();
-    await expect(page.getByText('2 seçili', { exact: true })).toBeVisible();
-
-    await page.getByRole('button', { name: 'Kontrolcü Ata', exact: true }).click();
-    await page.getByRole('dialog').getByRole('combobox').selectOption({ label: 'Playwright Denetçi' });
+    await page.goto('/controls/planning/calendar?year=2026');
+    const rows = page.getByRole('row').filter({ hasText: /E2E Test Kontrolü|E2E BT Dışı Kontrol/ });
+    await expect(rows).toHaveCount(2);
+    for (const row of await rows.all()) await row.getByRole('checkbox').check();
+    await expect(page.getByText('2 kontrol seçildi', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Toplu kontrolcü ata', exact: true }).click();
+    await page.getByRole('dialog').getByRole('combobox').first().selectOption({ label: 'Playwright Denetçi' });
     await page.getByRole('dialog').getByRole('button', { name: 'Uygula' }).click();
-    await expect(page.getByText('2 kontrole atama uygulandı.')).toBeVisible();
-    await expect(page.getByText('2 seçili', { exact: true })).toBeVisible();
+    await page.getByTestId('calendar-save').click();
+    await expect(page.getByText('2 kontrolün planlaması kaydedildi')).toBeVisible();
 });

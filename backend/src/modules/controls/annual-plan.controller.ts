@@ -4,7 +4,7 @@ import { AnnualPlanService } from './annual-plan.service';
 import { JwtAuthGuard, RolesGuard } from '../../common/guards';
 import { CurrentUser, Roles, RequirePermissions } from '../../common/decorators';
 import {
-    AnnualPlanWorkspaceQueryDto, AnnualPlanScopeMatrixQueryDto, ApplyPlanDto, BulkDraftActionDto, CopyFromYearDto, EligibleControllersQueryDto, SaveDraftItemsDto,
+    AnnualPlanWorkspaceQueryDto, AnnualPlanScopeMatrixQueryDto, ApplyPlanDto, PlanPreviewDto, BulkDraftActionDto, CopyFromYearDto, EligibleControllersQueryDto, SaveDraftItemsDto,
     AnnualPlanTransitionDto, AnnualPlanDecisionDto,
 } from './dto/annual-plan.dto';
 
@@ -94,6 +94,17 @@ export class AnnualPlanController {
         return this.service.saveDraftItems(year, userId, permissions || [], dto, { scope: query.scope, directorateId: query.directorateId });
     }
 
+    /** Spec 5.4 — Envanterden yıllık planlama kayıtlarını oluşturur (test üretmez, idempotent). */
+    @Post(':year/generate-from-inventory')
+    async generateFromInventory(
+        @Param('year', ParseIntPipe) year: number,
+        @CurrentUser('id') userId: string,
+        @CurrentUser('permissions') permissions: string[],
+        @Query() query: AnnualPlanWorkspaceQueryDto,
+    ) {
+        return this.service.generateFromInventory(year, userId, permissions || [], { scope: query.scope, directorateId: query.directorateId });
+    }
+
     @Post(':year/draft/bulk')
     async bulkDraftAction(
         @Param('year', ParseIntPipe) year: number,
@@ -127,8 +138,9 @@ export class AnnualPlanController {
         @Param('year', ParseIntPipe) year: number,
         @CurrentUser('id') userId: string,
         @CurrentUser('permissions') permissions: string[],
+        @Body() dto: PlanPreviewDto,
     ) {
-        return this.service.previewApply(year, userId, permissions || []);
+        return this.service.previewApply(year, userId, permissions || [], dto?.controlIds);
     }
 
     /** Taslak → İncelemede (onaya sunmadan önce gözden geçirme; plan düzenlemeye kapanır). */

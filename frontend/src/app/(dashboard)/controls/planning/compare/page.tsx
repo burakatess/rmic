@@ -19,8 +19,9 @@ const fmt = { n0, n1, n2, pct: (v: number) => pct(v) };
 
 /** Yıllar Arası Karşılaştırma — kalıcı kontrol kimliği (Control.id) üzerinden; ada göre eşleştirme yapılmaz. */
 export default function ComparePage() {
-    const { year, years } = usePlanning();
+    const { year, years, names } = usePlanning();
     const [sel, setSel] = useState<number[]>([year - 1, year]);
+    const [selectedControl, setSelectedControl] = useState("");
     const [res, setRes] = useState<any>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -31,6 +32,7 @@ export default function ComparePage() {
         setLoading(true); setError(null);
         try { setRes(await planningApi.compare(sel)); } catch (e: any) { setError(e?.message || 'Karşılaştırma yapılamadı'); setRes(null); } finally { setLoading(false); }
     }, [sel]);
+    useEffect(() => { setSel([year - 1, year]); }, [year]);
     useEffect(() => { void run(); }, [run]);
 
     const name = (id: string) => res?.controls[id] ? `${res.controls[id].code} — ${String(res.controls[id].name).slice(0, 60)}` : id;
@@ -73,6 +75,24 @@ export default function ComparePage() {
                                 rows={[...new Set(res.metrics.flatMap((m: any) => Object.keys(m.byFrequency)))].map((k: any) => [k, ...res.metrics.flatMap((m: any) => [n0(m.byFrequency[k]?.count ?? 0), n0(m.byFrequency[k]?.exec ?? 0)])])} />
                         </Card>
                     </div>
+                    <Card title="Kontrol geçmişi">
+                        <label className="mb-3 block text-sm">Kontrol
+                            <select className="ml-2 max-w-full rounded-md border border-slate-300 bg-white px-2 py-1" value={selectedControl}
+                                onChange={event => setSelectedControl(event.target.value)}>
+                                <option value="">Kontrol seçin</option>
+                                {Object.keys(res.controls).map(id => <option key={id} value={id}>{name(id)}</option>)}
+                            </select>
+                        </label>
+                        {selectedControl && <SimpleTable dense head={['Yıl', 'Tanım', 'Periyot', 'Direktörlük / birim', '1. kontrolcü', '2. kontrolcü', 'Planlanan test', 'Tamamlanan test', 'Bulgulu sonuç', 'Bulgu', 'Tahmini saat', 'Gerçekleşen saat', 'Risk / mevzuat']}
+                            rows={res.years.map((entryYear: number) => {
+                                const row = res.details[entryYear]?.[selectedControl];
+                                return row ? [entryYear, row.description || row.name, names.freq(row.frequency),
+                                    `${names.dir(row.directorateId)} / ${names.unit(row.orgUnitId)}`, names.staffName(row.assigneeId), names.staffName(row.secondControllerId),
+                                    row.plannedTests, row.completedTests,
+                                    row.resultsWithFindings, row.findings, n1(row.estimatedHours), row.actualHours == null ? '—' : n1(row.actualHours), `${row.riskCount} / ${row.regulationCount}`]
+                                    : [entryYear, ...Array(12).fill('—')];
+                            })} />}
+                    </Card>
                     {res.pairs.map((p: any) => (
                         <Card key={`${p.fromYear}-${p.toYear}`} title={`${p.fromYear} → ${p.toYear}: kontrol bazında değişiklikler (kalıcı kimlik üzerinden)`}>
                             <div className="grid gap-4 xl:grid-cols-2">

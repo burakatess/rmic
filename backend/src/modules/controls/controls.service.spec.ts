@@ -46,7 +46,7 @@ describe('ControlsService.create — mükerrer Kontrol Kodu', () => {
 
         let thrown: unknown;
         try {
-            await service.create({ controlId: 'BTK.0001', name: 'Mükerrer kontrol' }, 'user-1');
+            await service.create({ controlId: 'BTK-0001', name: 'Mükerrer kontrol' }, 'user-1');
         } catch (error) {
             thrown = error;
         }
@@ -56,7 +56,7 @@ describe('ControlsService.create — mükerrer Kontrol Kodu', () => {
             statusCode: 409,
             error: 'Conflict',
             code: 'CONTROL_CODE_ALREADY_EXISTS',
-            message: 'BTK.0001 Kontrol Kodu zaten kullanılıyor',
+            message: 'BTK-0001 Kontrol Kodu zaten kullanılıyor',
             field: 'controlId',
         });
         expect(prisma.control.create).not.toHaveBeenCalled();
@@ -64,6 +64,7 @@ describe('ControlsService.create — mükerrer Kontrol Kodu', () => {
 
     it('eşzamanlı istek yarışındaki P2002 hatasını da aynı 409 hata koduna dönüştürür', async () => {
         const prisma = {
+            $queryRaw: jest.fn().mockResolvedValue([{ value: 1 }]),
             control: {
                 findUnique: jest.fn().mockResolvedValue(null),
                 create: jest.fn().mockRejectedValue(Object.assign(new Error('unique constraint'), {
@@ -79,7 +80,7 @@ describe('ControlsService.create — mükerrer Kontrol Kodu', () => {
         }).compile();
         const service = module.get<ControlsService>(ControlsService);
 
-        await expect(service.create({ controlId: 'BTK.0001', description: 'Yarış testi kontrolü' }, 'user-1')).rejects.toMatchObject({
+        await expect(service.create({ controlId: 'BTK-0001', description: 'Yarış testi kontrolü' }, 'user-1')).rejects.toMatchObject({
             status: 409,
             response: expect.objectContaining({
                 code: 'CONTROL_CODE_ALREADY_EXISTS',
@@ -114,6 +115,8 @@ describe('ControlsService.update — Control.version artışı', () => {
             // update() sonunda findOne çağrılır: test kişileri + testlere bağlı bulgular
             user: { findMany: jest.fn().mockResolvedValue([]) },
             controlTestFindingLink: { findMany: jest.fn().mockResolvedValue([]) },
+            // findOne: seçili yılın uygulanmamış plan taslağı kalemi (içe aktarılan kontrolcüler)
+            annualPlanDraftItem: { findFirst: jest.fn().mockResolvedValue(null) },
         };
         const module: TestingModule = await Test.createTestingModule({
             providers: [ControlsService, { provide: PrismaService, useValue: withTx(prisma) }],

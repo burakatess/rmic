@@ -13,10 +13,74 @@ export async function newWorkbook(): Promise<Workbook> {
 }
 
 export async function readWorkbook(file: File | ArrayBuffer): Promise<Workbook> {
-    const wb = await newWorkbook();
     const buf = file instanceof ArrayBuffer ? file : await file.arrayBuffer();
-    await wb.xlsx.load(buf);
-    return wb;
+    try {
+        const wb = await newWorkbook();
+        await wb.xlsx.load(buf);
+        return wb;
+    } catch (err) {
+        // openpyxl vb. araçlarla kaydedilen dosyalar ExcelJS'in açamadığı bir paket düzeni kullanır
+        // (mutlak ilişki hedefleri, xl/comments/comment1.xml gibi not yolları). Onarılıp bir kez daha denenir.
+        const repaired = await repairPackageForExcelJs(buf);
+        if (!repaired) throw err;
+        const wb = await newWorkbook();
+        await wb.xlsx.load(repaired);
+        return wb;
+    }
+}
+
+/** `a/b/` dizininden `/a/c/d.xml` hedefine göreli yol: `../c/d.xml`. */
+export function relativeTarget(baseDir: string, absolute: string): string {
+    const from = baseDir.split('/').filter(Boolean);
+    const to = absolute.split('/').filter(Boolean);
+    let i = 0;
+    while (i < from.length && i < to.length - 1 && from[i] === to[i]) i++;
+    return [...Array(from.length - i).fill('..'), ...to.slice(i)].join('/');
+}
+
+const COMMENT_REL = /\/relationships\/(comments|vmlDrawing)"/;
+
+/**
+ * ExcelJS'in okuyamadığı paket düzenini onarır; değişiklik yoksa null döner.
+ * - .rels dosyalarındaki mutlak dahili hedefler göreli yapılır.
+ * - Sayfa notları (comments + vmlDrawing) ExcelJS yalnız kendi yazdığı yollarda (xl/commentsN.xml) tanır;
+ *   başka yoldaki not ilişkileri ve sayfadaki legacyDrawing başvurusu kaldırılır. Hücre değerleri korunur,
+ *   yalnız hücre notları okunmaz (içe aktarma notları kullanmaz).
+ */
+export async function repairPackageForExcelJs(buf: ArrayBuffer): Promise<ArrayBuffer | null> {
+    const { default: JSZip } = await import('jszip');
+    let zip: InstanceType<typeof JSZip>;
+    try { zip = await JSZip.loadAsync(buf); } catch { return null; }
+    let changed = false;
+    for (const name of Object.keys(zip.files).filter(n => n.endsWith('.rels'))) {
+        // "xl/worksheets/_rels/sheet1.xml.rels" → kaynak parçanın dizini "xl/worksheets/"
+        const baseDir = name.replace(/_rels\/[^/]+$/, '');
+        const xml = await zip.file(name)!.async('string');
+        const dropped: string[] = [];
+        let fixed = xml.replace(/<Relationship\b[^>]*?(?:\/>|>\s*<\/Relationship>)/g, rel => {
+            if (/TargetMode\s*=\s*"External"/i.test(rel)) return rel;
+            const absolute = /Target\s*=\s*"\/([^"]*)"/.exec(rel);
+            const target = absolute ? relativeTarget(baseDir, `/${absolute[1]}`) : /Target\s*=\s*"([^"]*)"/.exec(rel)?.[1] ?? '';
+            if (COMMENT_REL.test(rel) && !/^\.\.\/(comments\d+\.xml|drawings\/vmlDrawing\d+\.vml)$/.test(target)) {
+                const id = /Id\s*=\s*"([^"]*)"/.exec(rel)?.[1];
+                if (id) dropped.push(id);
+                return '';
+            }
+            return absolute ? rel.replace(/Target\s*=\s*"\/[^"]*"/, `Target="${target}"`) : rel;
+        });
+        if (fixed === xml) continue;
+        zip.file(name, fixed);
+        changed = true;
+        // Kaldırılan ilişkiye başvuran <legacyDrawing r:id="…"/> sayfadan da çıkarılır.
+        const part = name.replace(/_rels\/([^/]+)\.rels$/, '$1');
+        const partFile = dropped.length ? zip.file(part) : null;
+        if (partFile) {
+            const sheet = await partFile.async('string');
+            fixed = sheet.replace(/<legacyDrawing\b[^>]*\/>/g, tag => (dropped.some(id => tag.includes(`"${id}"`)) ? '' : tag));
+            if (fixed !== sheet) zip.file(part, fixed);
+        }
+    }
+    return changed ? zip.generateAsync({ type: 'arraybuffer' }) : null;
 }
 
 /** Hücre değerini düz metne çevirir (tarih → ISO, zengin metin/bağlantı/formül → görünen değer). */

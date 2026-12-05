@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { Suspense, useState, useEffect, useMemo, useCallback } from 'react';
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import api from '@/lib/api';
 import { classifyLoadError, type LoadError } from '@/lib/load-error';
 import {
@@ -136,6 +136,8 @@ interface Control {
     yearScopes: any[];
     displayStatus?: string;
     statusReason?: string;
+    /** Seçili yılın henüz uygulanmamış plan taslağındaki kalem (ör. Excel içe aktarmayla atanan kontrolcüler). */
+    planDraft?: { year: number; status: string; inScope: boolean; assignee: Person | null; secondController: Person | null } | null;
     inventoryDetails?: {
         area?: string;
         subArea?: string;
@@ -208,8 +210,13 @@ const formatDate = (d: string | null | undefined) => {
 };
 
 export default function ControlDetailPage() {
+    return <Suspense><ControlDetails /></Suspense>;
+}
+
+function ControlDetails() {
     const params = useParams();
     const router = useRouter();
+    const planningYear = Number(useSearchParams().get('year')) || undefined;
     const { success, error: showError } = useToast();
     const { user } = useAuth();
     // Backend @Roles('SYSTEM_ADMIN','RISK_CONTROL_MANAGER') ile aynı küme — düğme yalnız izinli kullanıcıya görünür.
@@ -234,7 +241,7 @@ export default function ControlDetailPage() {
         if (!silent) setLoading(true);
         try {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const data = await api.getControl(params.id as string) as any;
+            const data = await api.getControl(params.id as string, planningYear) as any;
             if (data) {
                 setControl({
                     id: String(data.id),
@@ -332,6 +339,7 @@ export default function ControlDetailPage() {
                     yearScopes: data.yearScopes || [],
                     displayStatus: data.displayStatus,
                     statusReason: data.statusReason,
+                    planDraft: data.planDraft ?? null,
                     inventoryDetails: data.inventoryDetails,
                 });
                 setDataVersion(v => v + 1);
@@ -344,7 +352,7 @@ export default function ControlDetailPage() {
         } finally {
             if (!silent) setLoading(false);
         }
-    }, [params.id, showError]);
+    }, [params.id, planningYear, showError]);
 
     useEffect(() => {
         fetchControlData();
@@ -400,6 +408,9 @@ export default function ControlDetailPage() {
     const activeScopes = control.yearScopes.filter((sc) => sc.status === 'ACTIVE').sort((a, b) => b.year - a.year);
     const ownerScope = activeScopes.find((sc) => sc.year === currentYear) ?? activeScopes[0] ?? null;
     const activeScopeYears = control.yearScopes.filter((sc) => sc.status === 'ACTIVE').map((sc) => sc.year as number).sort((a, b) => a - b);
+    // Plan taslağında kapsama alınmış ama plan henüz onaylanıp uygulanmamış: kontrolcüler taslaktan gösterilir.
+    const draft = control.planDraft?.inScope && !activeScopeYears.includes(control.planDraft.year) ? control.planDraft : null;
+    const draftNote = draft ? `${draft.year} plan taslağında — plan onayı bekliyor` : null;
     const effCfg = effectivenessConfig[control.effectivenessStatus];
 
     const tabs = [
@@ -438,7 +449,7 @@ export default function ControlDetailPage() {
                 }
                 actions={control.deletedAt ? undefined :
                     <>
-                        <Button variant="outline" size="sm" onClick={() => router.push(`/controls/${params.id}/edit`)}
+                        <Button variant="outline" size="sm" onClick={() => router.push(`/controls/${params.id}/edit${planningYear ? `?year=${planningYear}` : ''}`)}
                             icon={<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>}
                         >
                             Düzenle
@@ -472,7 +483,7 @@ export default function ControlDetailPage() {
                 <div className="bg-white rounded-xl border border-slate-200 px-4 py-3.5">
                     <div className="flex items-center gap-2 text-[11.5px] font-medium text-slate-500"><span className="w-2 h-2 rounded-sm bg-blue-600" />Kontrol kodu &amp; sıklığı</div>
                     <p className="text-lg font-bold text-slate-900 mt-1.5 leading-tight break-words">{control.controlId}</p>
-                    <p className="text-[11.5px] text-slate-500 mt-0.5">{frequencyLabel[control.frequency] || control.frequency} · Ana kontrol · {activeScopeYears.length > 0 ? `${activeScopeYears.join(', ')} kapsamında` : 'hiçbir yılda kapsamda değil'}</p>
+                    <p className="text-[11.5px] text-slate-500 mt-0.5">{frequencyLabel[control.frequency] || control.frequency} · Ana kontrol · {activeScopeYears.length > 0 ? `${activeScopeYears.join(', ')} kapsamında` : draftNote ?? 'hiçbir yılda kapsamda değil'}</p>
                 </div>
                 <div className="bg-white rounded-xl border border-slate-200 px-4 py-3.5">
                     <div className="flex items-center gap-2 text-[11.5px] font-medium text-slate-500"><span className={`w-2 h-2 rounded-sm ${hasFinding ? 'bg-rose-600' : 'bg-emerald-600'}`} />Mevcut bulgu durumu</div>
@@ -596,12 +607,12 @@ export default function ControlDetailPage() {
                                     <h3 className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1">Süreç sorumluları</h3>
                                     {/* Test kontrolcüleri yıl bazlıdır (Dönem Kontrolü); ana kontroldeki eski alanlar artık yazılmıyor. */}
                                     <p className="text-[11px] text-slate-400 mb-2">
-                                        {ownerScope ? <>{ownerScope.year} dönem kontrolü{ownerScope.year !== currentYear && ' (bu yıl kapsamda değil)'}</> : 'Hiçbir yılda kapsamda değil'}
+                                        {ownerScope ? <>{ownerScope.year} dönem kontrolü{ownerScope.year !== currentYear && ' (bu yıl kapsamda değil)'}</> : draftNote ?? 'Hiçbir yılda kapsamda değil'}
                                     </p>
                                     {([
                                         ['Kayıt sahibi', control.owner?.name, control.owner?.department, false],
-                                        ['Sorumlu (1. kontrolcü)', personName(ownerScope?.assignee), ownerScope?.assignee?.department ?? undefined, !!ownerScope],
-                                        ['Onaycı (2. kontrolcü)', personName(ownerScope?.secondController), ownerScope?.secondController?.department ?? undefined, !!ownerScope],
+                                        ['Sorumlu (1. kontrolcü)', personName(ownerScope ? ownerScope.assignee : draft?.assignee), (ownerScope ? ownerScope.assignee : draft?.assignee)?.department ?? undefined, !!ownerScope],
+                                        ['Onaycı (2. kontrolcü)', personName(ownerScope ? ownerScope.secondController : draft?.secondController), (ownerScope ? ownerScope.secondController : draft?.secondController)?.department ?? undefined, !!ownerScope],
                                     ] as Array<[string, string | null | undefined, string | undefined, boolean]>).map(([label, name, sub, assignable]) => (
                                         <div key={label} className="flex items-center justify-between gap-3 py-2 border-t first:border-t-0 border-slate-100">
                                             <div className="min-w-0">

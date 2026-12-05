@@ -26,7 +26,7 @@ export function PlanningYearSelect({ compact = false }: { compact?: boolean }) {
     );
 }
 
-/** Planlama sayfası başlığı: yıl seçimi, plan durumu, veri kaynağı (taslak/uygulanan/onaylı) ve uyarılar. */
+/** Planlama sayfası başlığı (yıl seçimi Kontrol Yönetimi üst menüsündeki ortak seçicidedir — spec 2): plan durumu, veri kaynağı (taslak/uygulanan/onaylı) ve uyarılar. */
 export function PlanningHeader({ title, description, actions, showMode = true }: { title: string; description?: string; actions?: React.ReactNode; showMode?: boolean }) {
     const { data, mode, setMode, year } = usePlanning();
     const st = data?.yearInfo.yearStatus === 'ARCHIVED' ? 'ARCHIVED' : data?.yearInfo.planStatus ?? null;
@@ -51,7 +51,6 @@ export function PlanningHeader({ title, description, actions, showMode = true }:
                                 </select>
                             </label>
                         )}
-                        <PlanningYearSelect />
                         {actions}
                     </div>
                 }

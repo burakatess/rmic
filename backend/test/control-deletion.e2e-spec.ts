@@ -7,8 +7,9 @@ import { resetDatabase, seedRoles, createTestUser, createTestControlTest, E2E_TE
 /**
  * Kontrol Envanteri — yönetici onaylı kontrol silme (kullanıcı kararı 2026-11):
  * - Talebi kontrol oluşturabilen roller açar (SYSTEM_ADMIN, RCM, AUDITOR); karar yöneticide, talep eden karar veremez.
- * - Yalnız geçmişi olmayan kontrol silinir: başlamış/tamamlanmış test, bulgu veya aksiyon varsa talep reddedilir.
- * - Onayda başlamamış testler iptal, dönem kontrolü kaldırılır, plan taslağı ve risk eşleştirmeleri temizlenir;
+ * - Bulgu veya aksiyonu olan kontrol silinmez. Testler engel değildir (kullanıcı kararı 2026-12-04): altında test olsa da
+ *   silinebilir; onayda tüm canlı testleri (durumu ne olursa olsun) iptal + silindi olur.
+ * - Onayda dönem kontrolü kaldırılır, plan taslağı ve risk eşleştirmeleri temizlenir;
  *   kontrol "Silindi" (deletedAt) olur, envanterden ve aramadan düşer, düzenlenemez; kayıt ve kod korunur.
  */
 describe('E2E — kontrol silme (yönetici onaylı)', () => {
@@ -20,7 +21,7 @@ describe('E2E — kontrol silme (yönetici onaylı)', () => {
     const as = (who: string) => ({ Authorization: `Bearer ${tok[who]}` });
     let n = 0;
     const newControl = async (who = 'auditor') => (await http().post('/controls').set(as(who)).send({
-        controlId: `BTK.${8800 + ++n}`, name: `Silme testi kontrolü ${n}`, description: 'Tanım', frequency: 'QUARTERLY',
+        controlId: `BTK-${8800 + ++n}`, name: `Silme testi kontrolü ${n}`, description: 'Tanım', frequency: 'QUARTERLY',
     }).expect(201)).body as { id: string; controlId: string };
     const requestDel = (who: string, cid: string, reason = 'Yanlışlıkla oluşturuldu') =>
         http().post('/deletion-requests').set(as(who)).send({ entityType: 'CONTROL', entityId: cid, reason });
@@ -81,20 +82,31 @@ describe('E2E — kontrol silme (yönetici onaylı)', () => {
         await http().post('/controls').set(as('admin')).send({ controlId: c.controlId, name: 'x', frequency: 'QUARTERLY' }).expect(409);
     });
 
-    it('geçmişi olan kontrol (başlamış test / bulgu) silinemez; pasifleştirme önerilir. Onay anında kullanılmaya başlanmışsa da reddedilir', async () => {
-        const started = await newControl();
-        await createTestControlTest(prisma, { controlId: started.id, status: 'DEVAM_EDIYOR' });
-        const r = await requestDel('auditor', started.id).expect(409);
-        expect(r.body.message).toContain('pasifleştirin');
+    it('altında başlamış/tamamlanmış test olan kontrol silinebilir; onayda tüm testler iptal olur. Bulgu/aksiyon hâlâ engeldir', async () => {
+        const withTests = await newControl();
+        const started = await createTestControlTest(prisma, { controlId: withTests.id, status: 'DEVAM_EDIYOR' });
+        const done = await createTestControlTest(prisma, { controlId: withTests.id, status: 'ONAYLANDI' });
+        await requestDel('auditor', withTests.id).expect(201);
+        await http().post(`/deletion-requests/CONTROL/${withTests.id}/approve`).set(as('manager')).expect(201);
+        expect((await prisma.control.findUniqueOrThrow({ where: { id: withTests.id } })).deletedAt).not.toBeNull();
+        for (const t of [started, done]) {
+            const row = await prisma.controlTest.findUniqueOrThrow({ where: { id: t.id } });
+            expect(row.status).toBe('IPTAL');
+            expect(row.deletedAt).not.toBeNull();
+        }
+        const audit = await prisma.auditLog.findFirstOrThrow({ where: { entityId: withTests.id, action: 'DELETE_APPROVE' } });
+        expect(JSON.stringify(audit.newValue)).toContain('ONAYLANDI');
 
         const withFinding = await newControl();
         await prisma.finding.create({ data: { findingId: `B-CD-${n}`, description: 'Silme testi bulgusu', impact: 'etki', severity: 'HIGH', controlId: withFinding.id } as any });
-        expect((await requestDel('auditor', withFinding.id).expect(409)).body.message).toContain('1 bulgu');
+        const r = await requestDel('auditor', withFinding.id).expect(409);
+        expect(r.body.message).toContain('1 bulgu');
+        expect(r.body.message).toContain('pasifleştirin');
 
-        // Talep geçmişsizken açıldı, onaydan önce test başladı → onay reddedilir.
+        // Talep açıldıktan sonra bulgu girildi → onay reddedilir.
         const race = await newControl();
         await requestDel('auditor', race.id).expect(201);
-        await createTestControlTest(prisma, { controlId: race.id, status: 'TAMAMLANDI' });
+        await prisma.finding.create({ data: { findingId: `B-CD-R${n}`, description: 'Sonradan bulgu', impact: 'etki', severity: 'LOW', controlId: race.id } as any });
         await http().post(`/deletion-requests/CONTROL/${race.id}/approve`).set(as('manager')).expect(409);
         expect((await prisma.control.findUniqueOrThrow({ where: { id: race.id } })).deletedAt).toBeNull();
     });

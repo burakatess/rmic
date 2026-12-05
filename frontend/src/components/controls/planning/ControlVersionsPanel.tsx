@@ -9,9 +9,10 @@ const KEY_LABEL: Record<string, string> = {
     selectedMonths: 'Aylar', directorateId: 'Direktörlük', gmy: 'GMY', orgUnitId: 'Birim', areaCode: 'Kategori', subAreaCode: 'Alt kategori', kindCode: 'Tür', methodCode: 'Yöntem',
     priorityCode: 'Öncelik', technicalDepth: 'Teknik derinlik', prepHours: 'Hazırlık süresi', execHours: 'Uygulama süresi', evalHours: 'Değerlendirme süresi',
     secondReviewHours: '2. kontrolcü süresi', secondReviewRequired: '2. kontrolcü ihtiyacı',
-    validFrom: 'Geçerlilik başlangıcı', validTo: 'Geçerlilik bitişi', planningNote: 'Planlama notu', status: 'Durum',
+    planningNote: 'Planlama notu', status: 'Durum',
 };
-const archivedFields = new Set(['automation', 'automationPotential', 'automationType', 'automationDetail', 'optimizationGroupId']);
+// Geçerlilik başlangıcı/bitişi kaldırıldı (2026-12-05); eski sürüm snapshot'larında da gösterilmez.
+const archivedFields = new Set(['automation', 'automationPotential', 'automationType', 'automationDetail', 'optimizationGroupId', 'validFrom', 'validTo']);
 const SHOW = ['frequency', 'areaCode', 'kindCode', 'priorityCode', 'technicalDepth', 'prepHours', 'execHours', 'evalHours', 'secondReviewHours', 'status'];
 
 /** Kontrol sürüm geçmişi: değişmez snapshot'lar ve her yılın hangi sürümle planlandığı. */

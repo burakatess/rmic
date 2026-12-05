@@ -1,9 +1,10 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useState, useEffect, useRef } from 'react';
+import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ControlPlanningFields, planningPayload, type PlanningValues } from '@/components/controls/planning/ControlPlanningFields';
+import { readPlanningYear } from '@/components/controls/planning/PlanningContext';
 import api from '@/lib/api';
 import { ControlOrganizationFields } from '@/components/controls/ControlOrganizationFields';
 import { useToast } from '@/components/ui/Toast';
@@ -30,7 +31,12 @@ const FREQUENCIES = [
 
 
 export default function NewControlPage() {
+    return <Suspense><NewControlForm /></Suspense>;
+}
+
+function NewControlForm() {
     const router = useRouter();
+    const planningYear = readPlanningYear(useSearchParams());
     const { success: toastSuccess, error: toastError } = useToast();
     const [loading, setLoading] = useState(false);
     const submissionLock = useRef(false);
@@ -47,7 +53,7 @@ export default function NewControlPage() {
     // BTİK planlama nitelikleri (2026-12)
     const [planning, setPlanning] = useState<PlanningValues>({});
     const [formData, setFormData] = useState({
-        summary: '',
+        name: '',
         description: '',
         mehaz: '',
         testSteps: '',
@@ -59,7 +65,6 @@ export default function NewControlPage() {
         attachment: null as File | null,
     });
 
-    const [summaryError, setSummaryError] = useState('');
 
     useEffect(() => {
         loadUsers();
@@ -76,37 +81,12 @@ export default function NewControlPage() {
         }
     };
 
-    // Gerçek kontrol kodu formatı backend'in generateControlCode()'unun ürettiği
-    // "BTK.XXXX" (nokta ayıracı, tire yok — control-code.util.ts). Eski
-    // "K-YYYY-NNNN" kayıtları da hâlâ geçerli kabul edilir (geçiş tamamlanana
-    // kadar iki format bir arada var olabilir — bkz. migrate-btk-codes.ts).
-    const validateNaming = (summary: string) => {
-        if (!summary) return 'Kontrol Kodu zorunludur.';
-        const btkRegex = /^BTK\.\d{4,}$/;
-        const legacyRegex = /^K-20\d{2}-\d+$/;
-        if (!btkRegex.test(summary) && !legacyRegex.test(summary)) {
-            return 'Kontrol kodu "BTK.XXXX" formatında olmalıdır. Örn: BTK.0001';
-        }
-        return '';
-    };
-
-    const handleSummaryChange = (val: string) => {
-        setFormData(prev => ({ ...prev, summary: val }));
-        setSummaryError(validateNaming(val));
-    };
-
     const handleFrequencyChange = (val: string) => {
         setFormData(prev => ({ ...prev, frequency: val }));
     };
 
     const handleSave = async (isDraft: boolean) => {
         if (submissionLock.current) return;
-        const err = validateNaming(formData.summary);
-        if (err) {
-            setSummaryError(err);
-            toastError('Hata', 'Lütfen kontrol kodu formatını düzeltin.');
-            return;
-        }
 
         if (!formData.description.trim()) {
             toastError('Eksik Alan', 'Lütfen kontrol tanımını yazın.');
@@ -123,7 +103,8 @@ export default function NewControlPage() {
 
         try {
             await api.createControl({
-                controlId: formData.summary,
+                planningYear,
+                name: formData.name.trim() || undefined,
                 description: formData.description,
                 mehaz: formData.mehaz,
                 testSteps: formData.testSteps,
@@ -140,7 +121,7 @@ export default function NewControlPage() {
             });
 
             toastSuccess('Başarılı', isDraft ? 'Taslak başarıyla kaydedildi.' : 'Kontrol başarıyla oluşturuldu. Yıllık kapsama almak için Yıllık Plan sayfasını kullanın.');
-            router.push('/controls');
+            router.push(`/controls?year=${planningYear}`);
         } catch (error) {
             console.error('Failed to create control:', error);
             toastError('Hata', error instanceof Error ? error.message : 'Kontrol kaydedilirken bir hata oluştu.');
@@ -189,17 +170,12 @@ export default function NewControlPage() {
                         <div className="p-6 space-y-5">
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                                 <div className="col-span-1">
-                                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">Kontrol Kodu <span className="text-red-500">*</span></label>
-                                    <input
-                                        type="text"
-                                        required
-                                        value={formData.summary}
-                                        onChange={(e) => handleSummaryChange(e.target.value)}
-                                        className={`w-full px-4 py-2.5 border rounded-xl outline-none focus:ring-2 transition-all text-sm font-semibold ${summaryError ? 'border-rose-300 focus:ring-rose-500/10 focus:border-rose-500' : 'border-slate-200 focus:ring-blue-500/10 focus:border-blue-500'}`}
-                                        placeholder="BTK.0001"
-                                    />
-                                    {summaryError && <p className="text-xs font-semibold text-rose-600 mt-1.5 flex items-center gap-1">❌ {summaryError}</p>}
-                                    <p className="text-[10px] text-slate-400 mt-1">Format: BTK.XXXX</p>
+                                    <p className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-700">Kontrol Kodu</p>
+                                    <p className="text-sm text-slate-600">Kaydederken otomatik atanır (BTK-0001).</p>
+                                    <label className="mt-3 block text-xs font-semibold text-slate-700">Kontrol adı
+                                        <input value={formData.name} maxLength={500} onChange={event => setFormData(previous => ({ ...previous, name: event.target.value }))}
+                                            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
+                                    </label>
                                 </div>
 
                                 <div className="col-span-1">
@@ -346,7 +322,7 @@ export default function NewControlPage() {
 
                                 <div className="col-span-2">
                                     <p className="text-[11px] text-slate-400 bg-slate-50 border border-slate-100 rounded-xl px-4 py-2.5">
-                                        Kapsam yılı seçimi kaldırıldı — kontrolü oluşturduktan sonra <Link href="/controls/annual-plan" className="text-emerald-600 hover:underline font-semibold">Yıllık Plan</Link> sayfasından yıllık kapsama alın.
+                                        Kapsam yılı seçimi kaldırıldı — kontrolü oluşturduktan sonra <Link href="/controls/planning/calendar" className="text-emerald-600 hover:underline font-semibold">Takvim</Link> sayfasından yıllık kapsama alın.
                                     </p>
                                 </div>
 
@@ -371,7 +347,7 @@ export default function NewControlPage() {
                         <span className="text-xl">🧮</span>
                         <div>
                             <h3 className="font-extrabold text-sm text-slate-800 uppercase tracking-wider">BÖLÜM 3B: PLANLAMA NİTELİKLERİ</h3>
-                            <p className="text-xs text-slate-400 mt-0.5">Sınıflandırma, süre, ikinci kontrolcü ihtiyacı ve geçerlilik — iş yükü ve kapasite hesaplarına girer</p>
+                            <p className="text-xs text-slate-400 mt-0.5">Sınıflandırma, süre ve ikinci kontrolcü ihtiyacı — iş yükü ve kapasite hesaplarına girer</p>
                         </div>
                     </div>
                     <div className="p-6">
@@ -426,7 +402,7 @@ export default function NewControlPage() {
                 </button>
                 <button
                     type="button"
-                    disabled={loading || !!summaryError}
+                    disabled={loading}
                     onClick={() => handleSave(true)}
                     className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs uppercase tracking-wider transition-colors disabled:opacity-50"
                 >
@@ -434,7 +410,7 @@ export default function NewControlPage() {
                 </button>
                 <button
                     type="button"
-                    disabled={loading || !!summaryError}
+                    disabled={loading}
                     onClick={() => handleSave(false)}
                     className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs uppercase tracking-wider transition-all shadow-sm shadow-blue-500/10 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
