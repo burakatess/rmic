@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PlanRow, StaffRow } from '@/types/planning';
 import { MONTHS, MSHORT, n1 } from '@/components/controls/planning/planning-format';
 import {
-    allowedTargets, generationStatus, isMovable, LOCKED_TEST_STATUSES, missingFields, PLANNING_STATUS_LABEL, planningStatus, testForMonth, testMonths,
+    allowedTargets, generationStatus, isMovable, LOCKED_TEST_STATUSES, missingFields, movedMonths, PLANNING_STATUS_LABEL, planningStatus, testForMonth, testMonths,
     type Changes, type PlanningStatus,
 } from './calendar-model';
 
@@ -119,7 +119,7 @@ export function PlanCalendarTable(props: PlanCalendarTableProps) {
             <select aria-label={`${row.code} ${field === 'assigneeId' ? 'birinci' : 'ikinci'} kontrolcü`} value={value}
                 onChange={event => onAssign(row, field, event.target.value || null)}
                 className={`w-full rounded border bg-white px-1 py-0.5 text-xs ${!value && required ? 'border-amber-400' : 'border-slate-200'}`}>
-                <option value="">Seçin</option>
+                <option value="">{activeStaff.length ? 'Seçin' : 'Ekip tanımlı değil'}</option>
                 {!known && <option value={value}>{names.staffName(value)}</option>}
                 {activeStaff.map(person => <option key={person.userId} value={person.userId} disabled={person.userId === other}>{person.name}</option>)}
             </select>
@@ -130,12 +130,16 @@ export function PlanCalendarTable(props: PlanCalendarTableProps) {
         const months = testMonths(row, changes[row.controlId]);
         const isTarget = drag?.controlId === row.controlId && drag.targets.includes(month);
         const dragRow = drag?.controlId === row.controlId;
+        // Bırakılınca oluşacak dizilim (dönemsel kontrolde tüm kutucuklar birlikte) önizlenir.
+        const landing = dragRow && drag && hover !== null ? movedMonths(row.frequency, months, drag.from, hover) : [];
         const planned = row.inScope && months.includes(month);
         const test = planned ? testForMonth(row, changes[row.controlId], month) : row.tests?.byMonth[month];
         const fromMonth = test && 'fromMonth' in test ? test.fromMonth as number : month;
         const moving = !!test && fromMonth !== month;
         const locked = !!test && LOCKED_TEST_STATUSES.has(test.status);
-        const movable = editable && row.inScope && isMovable(row.frequency) && !locked;
+        // Dönemsel kontrolün kutucukları birlikte taşındığından, çalışması başlamış tek bir test bile tüm satırı kilitler.
+        const rowLocked = Object.values(row.tests?.byMonth ?? {}).some(t => LOCKED_TEST_STATUSES.has(t.status));
+        const movable = editable && row.inScope && isMovable(row.frequency) && !locked && (row.frequency === 'AD_HOC' || !rowLocked);
         const executions = row.counts[month - 1];
         const tone = locked ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
             : moving ? 'bg-violet-600 text-white border-violet-600'
@@ -147,11 +151,13 @@ export function PlanCalendarTable(props: PlanCalendarTableProps) {
             moving ? `${MONTHS[fromMonth - 1]} ayından taşınacak (kaydet → onay → testleri üret); test kodu korunur` : null,
             executions > 1 ? `${executions} kontrol uygulaması (gerçek sıklık)` : null,
             `${n1(row.monthlyWL[month - 1])} saat`,
-            locked ? 'Çalışma başladığı için taşınamaz' : movable ? 'Sürükleyerek başka aya taşıyın' : null,
+            locked ? 'Çalışma başladığı için taşınamaz'
+                : rowLocked && !movable && isMovable(row.frequency) ? 'Bu kontrolün başlamış bir testi var; dönem kutucukları birlikte taşınamaz'
+                : movable ? (row.frequency === 'AD_HOC' || row.frequency === 'ANNUAL' ? 'Sürükleyerek başka aya taşıyın' : 'Sürükleyin: dönemin tüm kutucukları aralık korunarak birlikte taşınır') : null,
         ].filter(Boolean).join('\n');
         return (
             <td key={month} style={{ width: 58, minWidth: 58 }}
-                className={`border-l border-slate-100 px-0.5 py-1 text-center ${overMonths.includes(month) ? 'bg-rose-50/60' : ''} ${isTarget ? (hover === month ? 'bg-emerald-200' : 'bg-emerald-50 outline-dashed outline-1 outline-emerald-400') : dragRow && !planned ? 'opacity-40' : ''}`}
+                className={`border-l border-slate-100 px-0.5 py-1 text-center ${overMonths.includes(month) ? 'bg-rose-50/60' : ''} ${landing.includes(month) ? 'bg-emerald-200' : isTarget ? 'bg-emerald-50 outline-dashed outline-1 outline-emerald-400' : dragRow && !planned ? 'opacity-40' : ''}`}
                 onDragOver={event => { if (isTarget) { event.preventDefault(); setHover(month); } }}
                 onDragLeave={() => setHover(current => (current === month ? null : current))}
                 onDrop={event => {
@@ -203,7 +209,8 @@ export function PlanCalendarTable(props: PlanCalendarTableProps) {
                         const pStatus = planningStatus(row, changed);
                         const gen = generationStatus(row);
                         const missing = missingFields(row);
-                        const rowBg = selected.has(row.controlId) ? 'bg-blue-50' : changed ? 'bg-violet-50/40' : 'bg-white';
+                        // Sabit (sticky) kolonlar opak olmalı: yarı saydam zemin yatay kaydırmada alttaki hücreleri gösterir.
+                        const rowBg = selected.has(row.controlId) ? 'bg-blue-50' : changed ? 'bg-violet-50' : 'bg-white';
                         return (
                             <tr key={row.controlId} data-testid={`calendar-row-${row.controlCode}`} className="group">
                                 <td style={cellStyle(COLUMNS[0])} className={`border-b border-slate-100 px-2 text-center ${rowBg}`}>

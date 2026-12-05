@@ -14,8 +14,8 @@ const STEPS: { key: string; label: string; match: Status[] }[] = [
  * Takvim üstündeki plan durumu şeridi (kullanıcı kararı 2026-12-04: onay test üretiminden önce,
  * ayrı sayfa değil). Akış: taslak → onaya gönder → yönetici onayı → testleri üret.
  */
-export function CalendarWorkflowBar({ workspace, pendingCount, onSubmit, onApprove, onRequestChanges, busy }: {
-    workspace: AnnualPlanWorkspace | null; pendingCount: number; busy: boolean;
+export function CalendarWorkflowBar({ workspace, pendingCount, incomplete = 0, onSubmit, onApprove, onRequestChanges, busy }: {
+    workspace: AnnualPlanWorkspace | null; pendingCount: number; incomplete?: number; busy: boolean;
     onSubmit: () => void; onApprove: () => void; onRequestChanges: () => void;
 }) {
     if (!workspace) return null;
@@ -42,6 +42,7 @@ export function CalendarWorkflowBar({ workspace, pendingCount, onSubmit, onAppro
                 )}
                 {pendingCount > 0 && status === 'APPROVED' && <span>{pendingCount} kontrolün onaylı planı henüz teste dönüştürülmedi. </span>}
                 {pendingCount > 0 && status !== 'PENDING_APPROVAL' && status !== 'APPROVED' && <span>{pendingCount} kontrolde onaylanmamış planlama değişikliği var. </span>}
+                {canSubmit && incomplete > 0 && <span className="font-medium text-amber-700">{incomplete} kontrolde kontrolcü/ay eksik — tamamlanmadan onaya gönderilemez. </span>}
                 {status === 'APPROVED' && <span>Onaylı plan: “Kontrol Testlerini Üret” ile operasyonel testleri oluşturun. Plan değişikliği için önce “Düzeltme iste”.</span>}
             </div>
             <div className="flex flex-wrap gap-2">

@@ -11,7 +11,7 @@ import { usePlanning } from '@/components/controls/planning/PlanningContext';
 import { PlanningGate, PlanningHeader, WarningsPanel } from '@/components/controls/planning/PlanningChrome';
 import { PlanFilterBar, usePlanFilter } from '@/components/controls/planning/PlanningFilters';
 import { MONTHS } from '@/components/controls/planning/planning-format';
-import { changesToItems, generationStatus, liveKpis, planningStatus, simulateRow, testMonths, type Changes, type RowChange } from '@/components/controls/calendar/calendar-model';
+import { changesToItems, generationStatus, liveKpis, missingFields, movedMonths, planningStatus, saveBlockers, simulateRow, testMonths, type Changes, type RowChange } from '@/components/controls/calendar/calendar-model';
 import { PlanCalendarTable } from '@/components/controls/calendar/PlanCalendarTable';
 import { CalendarKpis } from '@/components/controls/calendar/CalendarKpis';
 import { CalendarWorkflowBar } from '@/components/controls/calendar/CalendarWorkflowBar';
@@ -79,6 +79,8 @@ export default function CalendarPage() {
     const rows = useMemo(() => filteredBase.map(row => simulatedById.get(row.controlId)!).filter(row => {
         if (!statusFilter) return true;
         if (statusFilter === 'NOT_GENERATED') return row.inScope && generationStatus(row).status !== 'DONE';
+        // Eksik: kaydedilmemiş olsa da planda olup kontrolcüsü/ayı/süresi eksik her kontrol.
+        if (statusFilter === 'INCOMPLETE') return row.inScope && missingFields(row).length > 0;
         return planningStatus(row, !!changes[row.controlId]) === statusFilter;
     }), [filteredBase, simulatedById, statusFilter, changes]);
     const threshold = Number(data?.sys?.E4 ?? 1);
@@ -87,26 +89,31 @@ export default function CalendarPage() {
     const pendingIds = useMemo(() => (data?.rows ?? []).filter(row => row.inDraft && !row.draftApplied).map(row => row.controlId), [data]);
     const selectedPending = [...selected].filter(id => pendingIds.includes(id));
 
-    const change = (controlId: string, patch: RowChange) => {
+    const change = (controlId: string, patch: RowChange) => changeMany({ [controlId]: patch });
+    /** Birden çok satır değişikliği tek geri-al adımı olarak uygulanır; patch null ise satırın değişikliği silinir. */
+    const changeMany = (patches: Record<string, RowChange | null>) => {
         setUndo(history => [...history.slice(-49), changes]);
         setRedo([]);
         setChanges(current => {
-            const next = { ...current, [controlId]: { ...current[controlId], ...patch } };
-            const base = baseById.get(controlId);
-            const merged = next[controlId];
-            if (merged.months === undefined) delete merged.months;
-            // Başlangıç değerine dönen alanları temizle (gereksiz "kaydedilmedi" durumu kalmasın).
-            const originalMonths = merged.preview?.months ?? base?.months;
-            if (merged.months && originalMonths?.join() === [...merged.months].sort((a, b) => a - b).join()) delete merged.months;
-            if (base && merged.assigneeId !== undefined && merged.assigneeId === base.assigneeId) delete merged.assigneeId;
-            if (base && merged.secondControllerId !== undefined && merged.secondControllerId === base.secondControllerId) delete merged.secondControllerId;
-            if (!Object.keys(merged).length) delete next[controlId];
+            const next = { ...current };
+            for (const [controlId, patch] of Object.entries(patches)) {
+                if (patch === null) { delete next[controlId]; continue; }
+                next[controlId] = { ...current[controlId], ...patch };
+                const base = baseById.get(controlId);
+                const merged = next[controlId];
+                if (merged.months === undefined) delete merged.months;
+                // Başlangıç değerine dönen alanları temizle (gereksiz "kaydedilmedi" durumu kalmasın).
+                const originalMonths = merged.preview?.months ?? base?.months;
+                if (merged.months && originalMonths?.join() === [...merged.months].sort((a, b) => a - b).join()) delete merged.months;
+                if (base && merged.assigneeId !== undefined && merged.assigneeId === base.assigneeId) delete merged.assigneeId;
+                if (base && merged.secondControllerId !== undefined && merged.secondControllerId === base.secondControllerId) delete merged.secondControllerId;
+                if (!Object.keys(merged).length) delete next[controlId];
+            }
             return next;
         });
     };
     const onMove = (row: PlanRow, from: number, to: number) => {
-        const months = (row.months.length ? row.months : testMonths(row)).map(month => (month === from ? to : month));
-        change(row.controlId, { months });
+        change(row.controlId, { months: movedMonths(row.frequency, row.months.length ? row.months : testMonths(row), from, to) });
     };
     const onAssign = (row: PlanRow, field: 'assigneeId' | 'secondControllerId', userId: string | null) => change(row.controlId, { [field]: userId });
     const replay = (back: boolean) => {
@@ -130,13 +137,35 @@ export default function CalendarPage() {
             return false;
         } finally { setBusy(false); }
     };
+    /** Eksik kontrolcü/ay varken kaydetme ve onaya gönderme yapılmaz; kullanıcı eksik satırlara yönlendirilir. */
+    const warnIncomplete = (title: string, entries: { code: string; missing: string[] }[]) => {
+        const sample = entries.slice(0, 3).map(entry => `${entry.code} (${entry.missing.join(', ')})`).join('; ');
+        toast.error(title, `${entries.length} kontrolde eksik bilgi var: ${sample}${entries.length > 3 ? ' ve diğerleri' : ''}. Eksik satırlar listelendi.`);
+        setStatusFilter('INCOMPLETE');
+    };
     const save = async () => {
+        const blockers = saveBlockers(simulatedAll, changes);
+        if (blockers.length) { warnIncomplete('Kaydedilemedi — kontrolcü ve aylar belirlenmeli', blockers); return; }
         if (await write(changesToItems(baseById, changes), `${unsaved} kontrolün planlaması kaydedildi`)) { setChanges({}); setUndo([]); setRedo([]); }
     };
+    // Plana al kaydetmez: kontroller simülasyona girer, kontrolcüler seçilip Kaydet ile birlikte taslağa yazılır.
     const setScope = async (inScope: boolean) => {
-        const ids = [...selected].filter(id => baseById.get(id)?.inScope !== inScope);
-        if (!ids.length) return;
-        if (await write(ids.map(controlId => ({ controlId, inScope })), inScope ? `${ids.length} kontrol plana alındı` : `${ids.length} kontrol plandan çıkarılacak`)) setSelected(new Set());
+        if (inScope) {
+            const ids = [...selected].filter(id => !simulatedById.get(id)?.inScope);
+            if (!ids.length) return;
+            changeMany(Object.fromEntries(ids.map(id => [id, { scopeIn: true }])));
+            setSelected(new Set());
+            if (f.scope === 'out') setF({ ...f, scope: 'all' });
+            if (statusFilter === 'NOT_PLANNED') setStatusFilter('');
+            toast.success(`${ids.length} kontrol plana alındı (kaydedilmedi)`, 'Birinci ve ikinci kontrolcüyü seçip Kaydet ile taslağa yazın.');
+            return;
+        }
+        // Henüz kaydedilmemiş plana alma geri alınır; kayıtlı plandaki kontroller taslaktan çıkarılır.
+        const local = [...selected].filter(id => changes[id]?.scopeIn && !baseById.get(id)?.inScope);
+        if (local.length) changeMany(Object.fromEntries(local.map(id => [id, null])));
+        const ids = [...selected].filter(id => !local.includes(id) && baseById.get(id)?.inScope);
+        if (ids.length && !(await write(ids.map(controlId => ({ controlId, inScope: false })), `${ids.length} kontrol plandan çıkarılacak`))) return;
+        setSelected(new Set());
     };
     const applyBulk = () => {
         if (!bulk) return;
@@ -145,7 +174,7 @@ export default function CalendarPage() {
         setChanges(current => {
             const next = { ...current };
             for (const id of selected) {
-                const row = baseById.get(id);
+                const row = simulatedById.get(id);
                 if (!row?.inScope) continue;
                 next[id] = { ...next[id], ...(bulk.assigneeId && { assigneeId: bulk.assigneeId }), ...(bulk.secondControllerId && { secondControllerId: bulk.secondControllerId }) };
             }
@@ -223,7 +252,12 @@ export default function CalendarPage() {
                     <div className="space-y-4">
                         <WarningsPanel max={3} />
                         <CalendarWorkflowBar workspace={workspace} pendingCount={pendingIds.length} busy={busy || unsaved > 0}
-                            onSubmit={() => setSubmitting(true)} onApprove={() => setNote({ kind: 'approve', text: '' })} onRequestChanges={() => setNote({ kind: 'changes', text: '' })} />
+                            incomplete={live.incomplete}
+                            onSubmit={() => {
+                                const blockers = simulatedAll.filter(row => row.inScope && missingFields(row).length).map(row => ({ code: row.code, missing: missingFields(row) }));
+                                if (blockers.length) warnIncomplete('Onaya gönderilemez — kontrolcü ve aylar belirlenmeli', blockers);
+                                else setSubmitting(true);
+                            }} onApprove={() => setNote({ kind: 'approve', text: '' })} onRequestChanges={() => setNote({ kind: 'changes', text: '' })} />
                         {workspace && <div>
                             <button type="button" aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}
                                 className="text-xs font-semibold text-blue-700 hover:underline">Onay ve revizyon geçmişi</button>
@@ -262,6 +296,13 @@ export default function CalendarPage() {
                                         <button type="button" className="ml-auto text-blue-700 hover:underline" onClick={() => setSelected(new Set())}>Seçimi temizle</button>
                                     </div>
                                 )}
+                                {editable && teamOptions.length === 0 && (
+                                    <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                                        {year} Ekip ve Kapasite Planında kişi yok; bu yüzden kontrolcü listeleri boş. Önce{' '}
+                                        <Link href="/controls/planning/team" className="font-semibold underline">Ekip ve Kapasite Planı</Link>{' '}
+                                        ekranında ekibi tanımlayın — kontrolcüler seçilmeden plan kaydedilemez ve onaya gönderilemez.
+                                    </p>
+                                )}
                                 {!editable && <p className="text-xs text-slate-500">{!canWrite ? 'Planı görüntüleme yetkiniz var; değişiklik yapamazsınız.' : status === 'PENDING_APPROVAL' ? 'Plan onay beklerken düzenlenemez.' : status === 'APPROVED' ? 'Onaylı plan düzenlenemez; değişiklik için “Düzeltme iste”.' : 'Plan bu durumda düzenlenemez.'}</p>}
                                 <PlanCalendarTable year={year} rows={rows} changes={changes} editable={editable} selected={selected} onSelect={setSelected}
                                     onMove={onMove} onAssign={onAssign} staff={data.staff} names={{ dir: names.dir, unit: names.unit, staffName: names.staffName }}
@@ -271,7 +312,8 @@ export default function CalendarPage() {
                                     onRetrospective={row => setRetrospective({ row, reason: row.retrospectiveReason ?? '' })} />
                                 <p className="text-xs text-slate-500">
                                     Kesik çerçeve: planlanan, testi henüz üretilmemiş ay. Mavi (T1, T2…): üretilmiş test. Mor: taşınacak üretilmiş test (kodu korunur, yeni test açılmaz). Yeşil kilit: çalışması başlamış/tamamlanmış test (taşınamaz).
-                                    Dönemsel kutucuk yalnız kendi döneminin aylarına (3 aylıkta aynı çeyrek) taşınabilir. Günlük/haftalık/aylık kontrolde her ay bir test üretilir.
+                                    Dönemsel kontrolde kutucuklar birlikte taşınır ve aralık korunur (3 aylık: Oca–Nis–Tem–Eki, 6 aylık: Oca–Tem). Yıllık kontrolde tek kutucuk vardır.
+                                    Günlük/haftalık/aylık kontrolde her ay bir test üretilir. Kontrolcüler ve aylar belirlenmeden plan kaydedilemez ve onaya gönderilemez.
                                 </p>
                             </>
                         ) : <CalendarAnalysisViews rows={filteredBase} />}

@@ -1,4 +1,4 @@
-import { allowedTargets, changesToItems, generationStatus, liveKpis, missingFields, monthsPayload, planningStatus, simulateRow, testMonths } from '@/components/controls/calendar/calendar-model';
+import { allowedTargets, changesToItems, generationStatus, liveKpis, missingFields, monthsPayload, movedMonths, planningStatus, saveBlockers, simulateRow, testMonths } from '@/components/controls/calendar/calendar-model';
 import type { PlanRow } from '@/types/planning';
 
 const zeros = () => new Array(12).fill(0);
@@ -29,15 +29,41 @@ describe('Takvim hesap modeli', () => {
         expect(testMonths(row({ frequency: 'ANNUAL', months: [12] }))).toHaveLength(1);
     });
 
-    it('dönemsel kutucuk yalnız kendi penceresinde, dolu olmayan ve geçmiş olmayan aya bırakılır (spec 6.4)', () => {
-        expect(allowedTargets(row({}), [3, 6, 9, 12], 6, future)).toEqual([4, 5]);
-        expect(allowedTargets(row({ frequency: 'SEMI_ANNUAL', months: [6, 12] }), [6, 12], 12, future)).toEqual([7, 8, 9, 10, 11]);
+    it('dönemsel kutucuklar aralık korunarak birlikte taşınır; yıllıkta tek, arızide yalnız sürüklenen kutucuk', () => {
+        expect(movedMonths('QUARTERLY', [3, 6, 9, 12], 6, 1)).toEqual([1, 4, 7, 10]);
+        expect(movedMonths('QUARTERLY', [1, 4, 7, 10], 10, 11)).toEqual([2, 5, 8, 11]);
+        expect(movedMonths('SEMI_ANNUAL', [6, 12], 12, 8)).toEqual([2, 8]);
+        expect(movedMonths('SEMI_ANNUAL', [6, 12], 6, 1)).toEqual([1, 7]);
+        expect(movedMonths('ANNUAL', [12], 12, 4)).toEqual([4]);
+        expect(movedMonths('AD_HOC', [3, 12], 12, 8)).toEqual([3, 8]);
+        // Düzensiz kalmış dizilim de taşımada düzene girer.
+        expect(movedMonths('QUARTERLY', [2, 5, 9, 12], 2, 1)).toEqual([1, 4, 7, 10]);
+    });
+
+    it('kutucuk dolu olmayan, geçmiş ve geçerlilik dışı olmayan her aya bırakılabilir (spec 6.4)', () => {
+        expect(allowedTargets(row({}), [3, 6, 9, 12], 6, future)).toEqual([1, 2, 4, 5, 7, 8, 10, 11]);
+        expect(allowedTargets(row({ frequency: 'SEMI_ANNUAL', months: [6, 12] }), [6, 12], 12, future)).toEqual([1, 2, 3, 4, 5, 7, 8, 9, 10, 11]);
         expect(allowedTargets(row({ frequency: 'ANNUAL', months: [12] }), [12], 12, future)).toHaveLength(11);
         expect(allowedTargets(row({ frequency: 'MONTHLY', months: [] }), [], 5, future)).toEqual([]);
-        // Cari yıl: geçmiş aylar kapalı (Aralık 2026'da Ekim/Kasım yok).
+        expect(allowedTargets(row({ frequency: 'DAILY', months: [] }), [], 5, future)).toEqual([]);
+        // Cari yıl: geçmiş aylar kapalı (Aralık 2026'da yalnız Aralık açık, o da dolu).
         expect(allowedTargets(row({}), [3, 6, 9, 12], 12, { year: 2026, today: new Date(2026, 11, 4) })).toEqual([]);
         // Geçerlilik başlangıcından önceki aylar kapalı.
-        expect(allowedTargets(row({ plannedStartDate: '2027-05-01' }), [3, 6, 9, 12], 6, future)).toEqual([5]);
+        expect(allowedTargets(row({ plannedStartDate: '2027-05-01' }), [3, 6, 9, 12], 6, future)).toEqual([5, 7, 8, 10, 11]);
+    });
+
+    it('toplu Plana al kaydedilmeden simüle edilir; kontrolcü/ay eksikse kaydetme engellenir', () => {
+        const out = row({ inScope: false, inDraft: false, assigneeId: null, secondControllerId: null, frequency: 'SEMI_ANNUAL', months: [6, 12] });
+        const scoped = simulateRow(out, { scopeIn: true });
+        expect(scoped.inScope).toBe(true);
+        expect(testMonths(scoped)).toEqual([6, 12]);
+        expect(saveBlockers([scoped], { c1: { scopeIn: true } })).toEqual([{ code: '2026-BTK-0001', missing: ['1. kontrolcü', '2. kontrolcü'] }]);
+        const assigned = simulateRow(out, { scopeIn: true, assigneeId: 'u1', secondControllerId: 'u2' });
+        expect(saveBlockers([assigned], { c1: { scopeIn: true } })).toEqual([]);
+        // Değişmemiş satırlar kaydı engellemez.
+        expect(saveBlockers([scoped], {})).toEqual([]);
+        const items = changesToItems(new Map([[out.controlId, out]]), { c1: { scopeIn: true, assigneeId: 'u1', secondControllerId: 'u2' } });
+        expect(items).toEqual([{ controlId: 'c1', inScope: true, assigneeId: 'u1', secondControllerId: 'u2' }]);
     });
 
     it('düzenli dizilim referans ayla, düzensiz dizilim ay adlarıyla kaydedilir', () => {

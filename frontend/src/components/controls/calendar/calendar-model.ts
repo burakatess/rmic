@@ -20,6 +20,8 @@ export type CalendarPreview = Pick<PlanRow, 'active' | 'inScope' | 'frequency' |
 
 /** Kaydedilmemiş satır değişikliği. months: geçerlilik dışında kalan aylar dahil tam dönem dizilimi. */
 export interface RowChange {
+    /** Toplu "Plana al": plan dışı kontrol kaydedilmeden simülasyonda plana alınır. */
+    scopeIn?: boolean;
     months?: number[];
     assigneeId?: string | null;
     secondControllerId?: string | null;
@@ -59,24 +61,36 @@ export function testForMonth(row: PlanRow, change: RowChange | undefined, month:
 }
 
 /**
- * Sürüklenen kutucuğun bırakılabileceği aylar (spec 6.4): dönemsel kontrolde aynı takvim penceresi
- * (3 aylıkta Oca–Mar…), yıllık/arızide yılın tüm ayları; dolu aylar, geçerlilik başlangıcından önceki
- * aylar ve (cari yılda) geçmiş aylar hariç. Geçmiş aya test ayrı yetki ve onayla eklenir (spec 9.3).
+ * Bir kutucuk `to` ayına bırakılınca satırın yeni ayları. Dönemsel kontrolde kutucuklar birlikte hareket eder
+ * ve aralık korunur (3 aylıkta Oca→Oca/Nis/Tem/Eki, 6 aylıkta Şub→Şub/Ağu, yıllıkta tek ay);
+ * arızi kontrolde yalnız sürüklenen kutucuk taşınır.
+ */
+export function movedMonths(frequency: string, months: number[], from: number, to: number): number[] {
+    const interval = REFERENCE_MONTH_INTERVAL[frequency];
+    if (interval) return computeMonthGroup(frequency, ((to - 1) % interval) + 1);
+    return months.map(month => (month === from ? to : month)).sort((a, b) => a - b);
+}
+
+/**
+ * Sürüklenen kutucuğun bırakılabileceği aylar (spec 6.4): kontrolün dolu ayları, geçerlilik dışındaki aylar
+ * ve (cari yılda) geçmiş aylar hariç her ay. Dönemsel kontrolde dizilimin geri kalanı aralıkla birlikte gelir.
+ * Geçmiş aya test ayrı yetki ve onayla eklenir (spec 9.3).
  */
 export function allowedTargets(row: PlanRow, months: number[], from: number, opts: { year: number; today?: Date }): number[] {
-    const interval = row.frequency === 'AD_HOC' ? 12 : REFERENCE_MONTH_INTERVAL[row.frequency];
-    if (!interval) return [];
-    const window = Math.floor((from - 1) / interval);
+    if (!isMovable(row.frequency)) return [];
     const today = opts.today ?? new Date();
     const firstOpen = opts.year < today.getFullYear() ? 13 : opts.year === today.getFullYear() ? today.getMonth() + 1 : 1;
-    const result: number[] = [];
-    for (let month = window * interval + 1; month <= window * interval + interval; month++) {
-        if (month === from || months.includes(month)) continue;
+    const open = (month: number) => {
         const date = new Date(Date.UTC(opts.year, month, 0));
         while ([0, 6].includes(date.getUTCDay())) date.setUTCDate(date.getUTCDate() - 1);
         const day = date.toISOString().slice(0, 10);
-        if (month < firstOpen || (row.plannedStartDate && day < row.plannedStartDate) || (row.plannedEndDate && day > row.plannedEndDate)) continue;
-        result.push(month);
+        return month >= firstOpen && !(row.plannedStartDate && day < row.plannedStartDate) && !(row.plannedEndDate && day > row.plannedEndDate);
+    };
+    const result: number[] = [];
+    for (let month = 1; month <= 12; month++) {
+        if (month === from || months.includes(month)) continue;
+        // Bırakılan ay açık olmalı; dizilimin geçmişte/geçerlilik dışında kalan ayları backend'de olduğu gibi test üretmez.
+        if (open(month) && movedMonths(row.frequency, months, from, month).length) result.push(month);
     }
     return result;
 }
@@ -95,7 +109,7 @@ export function monthsPayload(frequency: string, months: number[]): { referenceM
 export function simulateRow(row: PlanRow, change?: RowChange): PlanRow {
     if (!change) return row;
     row = change.preview ? { ...row, ...change.preview } : row;
-    const next: PlanRow = { ...row, assigneeId: change.assigneeId !== undefined ? change.assigneeId : row.assigneeId,
+    const next: PlanRow = { ...row, ...(change.scopeIn && { inScope: true, active: true }), assigneeId: change.assigneeId !== undefined ? change.assigneeId : row.assigneeId,
         secondControllerId: change.secondControllerId !== undefined ? change.secondControllerId : row.secondControllerId };
     if (change.months) {
         const before = row.months.length ? row.months : testMonths(row);
@@ -130,6 +144,13 @@ export function missingFields(row: PlanRow): string[] {
     if (testMonths(row).length === 0) missing.push('takvim');
     if (!(row.unitTotal > 0)) missing.push('tahmini süre');
     return missing;
+}
+
+/** Kaydetmeyi engelleyen eksikler: değişen ve planda olan her kontrolün kontrolcüleri ve ayları belirli olmalı. */
+export function saveBlockers(rows: PlanRow[], changes: Changes): { code: string; missing: string[] }[] {
+    return rows.filter(row => changes[row.controlId] && row.inScope)
+        .map(row => ({ code: row.code, missing: missingFields(row) }))
+        .filter(entry => entry.missing.length > 0);
 }
 
 export function planningStatus(row: PlanRow, changed: boolean): PlanningStatus {
