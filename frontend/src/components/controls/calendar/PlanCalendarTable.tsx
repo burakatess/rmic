@@ -98,7 +98,10 @@ export function PlanCalendarTable(props: PlanCalendarTableProps) {
     }, [widths]);
     // Spec 6.5: seçim yalnız seçili yılın Ekip ve Kapasite Planındaki aktif kişilerden.
     const activeStaff = staff.filter(person => person.isActive && person.teamMember);
-    const selectable = rows.filter(row => row.inScope).map(row => row.controlId);
+    // Düzenlenebilir taslakta plan dışı kontroller de seçilir (toplu "Plana al" bunlar içindir);
+    // onaylı planda seçim yalnız test üretimi içindir, o yüzden yalnız plandaki kontroller.
+    const canSelect = (row: PlanRow) => editable || row.inScope;
+    const selectable = rows.filter(canSelect).map(row => row.controlId);
     const allSelected = selectable.length > 0 && selectable.every(id => selected.has(id));
 
     const cellStyle = (col: ColDef): React.CSSProperties => ({
@@ -184,7 +187,7 @@ export function PlanCalendarTable(props: PlanCalendarTableProps) {
                             <th key={col.key} scope="col" style={{ ...cellStyle(col), ...(col.sticky ? { zIndex: 3 } : {}) }}
                                 className={`relative border-b border-slate-200 bg-slate-50 px-2 py-2 font-semibold text-slate-600 ${col.align === 'center' ? 'text-center' : col.align === 'right' ? 'text-right' : 'text-left'}`}>
                                 {col.key === 'select'
-                                    ? <input type="checkbox" aria-label="Tüm planlı kontrolleri seç" checked={allSelected} disabled={!selectable.length}
+                                    ? <input type="checkbox" aria-label={editable ? 'Tüm kontrolleri seç' : 'Tüm planlı kontrolleri seç'} checked={allSelected} disabled={!selectable.length}
                                         onChange={event => onSelect(new Set(event.target.checked ? selectable : []))} />
                                     : /^m\d+$/.test(col.key) ? MSHORT[Number(col.key.slice(1)) - 1] : col.label}
                                 {col.resizable && <span role="separator" aria-label={`${col.label} kolon genişliği`}
@@ -204,7 +207,7 @@ export function PlanCalendarTable(props: PlanCalendarTableProps) {
                         return (
                             <tr key={row.controlId} data-testid={`calendar-row-${row.controlCode}`} className="group">
                                 <td style={cellStyle(COLUMNS[0])} className={`border-b border-slate-100 px-2 text-center ${rowBg}`}>
-                                    <input type="checkbox" aria-label={`${row.code} seç`} checked={selected.has(row.controlId)} disabled={!row.inScope}
+                                    <input type="checkbox" aria-label={`${row.code} seç`} checked={selected.has(row.controlId)} disabled={!canSelect(row)}
                                         onChange={event => { const next = new Set(selected); if (event.target.checked) next.add(row.controlId); else next.delete(row.controlId); onSelect(next); }} />
                                 </td>
                                 <td style={cellStyle(COLUMNS[1])} className={`border-b border-slate-100 px-2 py-1.5 ${rowBg}`}>
