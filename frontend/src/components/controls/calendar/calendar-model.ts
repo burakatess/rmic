@@ -146,7 +146,7 @@ export function missingFields(row: PlanRow): string[] {
     return missing;
 }
 
-/** Kaydetmeyi engelleyen eksikler: değişen ve planda olan her kontrolün kontrolcüleri ve ayları belirli olmalı. */
+/** Değişen ve planda olup kontrolcüsü/ayı eksik kontroller. Kaydı engellemez (taslak); kayıttan sonra uyarı gösterilir. */
 export function saveBlockers(rows: PlanRow[], changes: Changes): { code: string; missing: string[] }[] {
     return rows.filter(row => changes[row.controlId] && row.inScope)
         .map(row => ({ code: row.code, missing: missingFields(row) }))

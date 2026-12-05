@@ -52,7 +52,7 @@ describe('Takvim hesap modeli', () => {
         expect(allowedTargets(row({ plannedStartDate: '2027-05-01' }), [3, 6, 9, 12], 6, future)).toEqual([5, 7, 8, 10, 11]);
     });
 
-    it('toplu Plana al kaydedilmeden simüle edilir; kontrolcü/ay eksikse kaydetme engellenir', () => {
+    it('toplu Plana al kaydedilmeden simüle edilir; kontrolcü/ay eksikleri listelenir', () => {
         const out = row({ inScope: false, inDraft: false, assigneeId: null, secondControllerId: null, frequency: 'SEMI_ANNUAL', months: [6, 12] });
         const scoped = simulateRow(out, { scopeIn: true });
         expect(scoped.inScope).toBe(true);

@@ -137,16 +137,18 @@ export default function CalendarPage() {
             return false;
         } finally { setBusy(false); }
     };
-    /** Eksik kontrolcü/ay varken kaydetme ve onaya gönderme yapılmaz; kullanıcı eksik satırlara yönlendirilir. */
+    /** Eksik kontrolcü/ay: taslak kaydedilir (kapasite ekranlarında görünsün), ama onaya gönderilmez ve test üretilmez. */
     const warnIncomplete = (title: string, entries: { code: string; missing: string[] }[]) => {
         const sample = entries.slice(0, 3).map(entry => `${entry.code} (${entry.missing.join(', ')})`).join('; ');
         toast.error(title, `${entries.length} kontrolde eksik bilgi var: ${sample}${entries.length > 3 ? ' ve diğerleri' : ''}. Eksik satırlar listelendi.`);
         setStatusFilter('INCOMPLETE');
     };
     const save = async () => {
-        const blockers = saveBlockers(simulatedAll, changes);
-        if (blockers.length) { warnIncomplete('Kaydedilemedi — kontrolcü ve aylar belirlenmeli', blockers); return; }
-        if (await write(changesToItems(baseById, changes), `${unsaved} kontrolün planlaması kaydedildi`)) { setChanges({}); setUndo([]); setRedo([]); }
+        const incomplete = saveBlockers(simulatedAll, changes);
+        if (await write(changesToItems(baseById, changes), `${unsaved} kontrolün planlaması taslağa kaydedildi`)) {
+            setChanges({}); setUndo([]); setRedo([]);
+            if (incomplete.length) toast.warning('Taslakta eksik bilgi var', `${incomplete.length} kontrolde kontrolcü veya ay eksik. Taslak kaydedildi; bu kontroller tamamlanmadan plan onaya gönderilemez ve testleri üretilmez.`);
+        }
     };
     // Plana al kaydetmez: kontroller simülasyona girer, kontrolcüler seçilip Kaydet ile birlikte taslağa yazılır.
     const setScope = async (inScope: boolean) => {
@@ -300,7 +302,7 @@ export default function CalendarPage() {
                                     <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
                                         {year} Ekip ve Kapasite Planında kişi yok; bu yüzden kontrolcü listeleri boş. Önce{' '}
                                         <Link href="/controls/planning/team" className="font-semibold underline">Ekip ve Kapasite Planı</Link>{' '}
-                                        ekranında ekibi tanımlayın — kontrolcüler seçilmeden plan kaydedilemez ve onaya gönderilemez.
+                                        ekranında ekibi tanımlayın. Taslak kontrolcüsüz kaydedilebilir, ama kontrolcüler seçilmeden plan onaya gönderilemez ve testleri üretilmez.
                                     </p>
                                 )}
                                 {!editable && <p className="text-xs text-slate-500">{!canWrite ? 'Planı görüntüleme yetkiniz var; değişiklik yapamazsınız.' : status === 'PENDING_APPROVAL' ? 'Plan onay beklerken düzenlenemez.' : status === 'APPROVED' ? 'Onaylı plan düzenlenemez; değişiklik için “Düzeltme iste”.' : 'Plan bu durumda düzenlenemez.'}</p>}
@@ -313,7 +315,7 @@ export default function CalendarPage() {
                                 <p className="text-xs text-slate-500">
                                     Kesik çerçeve: planlanan, testi henüz üretilmemiş ay. Mavi (T1, T2…): üretilmiş test. Mor: taşınacak üretilmiş test (kodu korunur, yeni test açılmaz). Yeşil kilit: çalışması başlamış/tamamlanmış test (taşınamaz).
                                     Dönemsel kontrolde kutucuklar birlikte taşınır ve aralık korunur (3 aylık: Oca–Nis–Tem–Eki, 6 aylık: Oca–Tem). Yıllık kontrolde tek kutucuk vardır.
-                                    Günlük/haftalık/aylık kontrolde her ay bir test üretilir. Kontrolcüler ve aylar belirlenmeden plan kaydedilemez ve onaya gönderilemez.
+                                    Günlük/haftalık/aylık kontrolde her ay bir test üretilir. Kontrolcüsü veya ayı eksik kontroller taslağa kaydedilebilir; tamamlanmadan plan onaya gönderilemez ve testleri üretilmez.
                                 </p>
                             </>
                         ) : <CalendarAnalysisViews rows={filteredBase} />}
