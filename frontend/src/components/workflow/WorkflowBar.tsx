@@ -130,6 +130,16 @@ export function WorkflowBar({ type, id, onChanged, compact = false, refreshKey }
                     />
                 </div>
             )}
+            {state.deleted && (
+                <div className="mt-3 rounded-lg border border-slate-300 bg-slate-50 text-slate-700 px-3 py-2 text-sm" data-testid="deleted-record">
+                    <p className="font-semibold">Bu kayıt silindi</p>
+                    <p className="mt-0.5 text-[13px]">
+                        Silme talebi {new Date(state.deleted.at).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' })} tarihinde
+                        {state.deleted.decidedBy ? ` ${state.deleted.decidedBy.name} tarafından` : ''} onaylandı{state.deleted.reason ? ` · Gerekçe: ${state.deleted.reason}` : ''}.
+                        Kayıt ve geçmişi denetim için korunur; üzerinde işlem yapılamaz.
+                    </p>
+                </div>
+            )}
             {state.deletion && (
                 <div className="mt-3 rounded-lg border border-red-200 bg-red-50 text-red-800 px-3 py-2 text-sm" data-testid="deletion-pending">
                     <p className="font-semibold">Silme talebi onay bekliyor</p>

@@ -13,6 +13,8 @@ export interface WorkflowState {
     actions: Array<{ action: WorkflowActionKey; label: string; needsReason: boolean; formHref?: string }>;
     /** Onay bekleyen kayıtta kimin onayında olduğu (atanmış 2. kontrolcü / onaylayabilecek yöneticiler). */
     approval?: { approvers: Approver[]; alsoManagers: Approver[]; note: string | null } | null;
+    /** Silme talebi onaylanmış kayıt (yalnız denetim için görüntülenir). */
+    deleted?: { at: string; decidedBy: Person | null; reason: string | null } | null;
     deletion: { requestedAt: string; reason: string | null; requestedBy: Person; approvers?: Approver[]; canWithdraw?: boolean } | null;
     history: Array<{ id: string; action: string; actionLabel: string; from: string; to: string; fromLabel: string; toLabel: string; reason: string | null; at: string; by: Person }>;
 }

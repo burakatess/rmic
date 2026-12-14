@@ -305,7 +305,8 @@ export class AuditsService {
     async findAllFindings(query: any, currentUserId?: string, scope?: Prisma.FindingWhereInput | null) {
         const { search, riskId, controlId, severity, status, findingType, auditPlanId, sortBy, sortOrder, assigneeIds, workflowStatus, resolutionStatus, delayStatus, thisMonth } = query;
         const { page, limit, skip } = parsePaging(query, 50);
-        const where: any = {};
+        // Silme talebi onaylanmış bulgu envanterden düşer (kontrol/test ile aynı); kayıt detayda ve denetim izinde korunur.
+        const where: any = { deletedAt: null };
 
         if (search) {
             where.OR = [
@@ -1166,7 +1167,9 @@ export class AuditsService {
     async requestFindingDeletion(id: string, reason: string, userId: string) {
         if (!reason?.trim()) throw new BadRequestException('Silme gerekçesi zorunludur.');
         const f = await this.prisma.finding.findUnique({ where: { id }, select: { id: true, workflowStatus: true, deletedAt: true, deletionRequestedAt: true, status: true } });
-        if (!f || f.deletedAt || f.workflowStatus === 'IPTAL') throw new NotFoundException('Bulgu bulunamadı');
+        if (!f) throw new NotFoundException('Bulgu bulunamadı');
+        if (f.deletedAt) throw new ConflictException('Bu bulgu zaten silindi (silme talebi onaylandı); yeniden silme talebi açılamaz.');
+        if (f.workflowStatus === 'IPTAL') throw new ConflictException('İptal edilmiş bulgu için silme talebi açılamaz.');
         if (f.deletionRequestedAt) throw new ConflictException('Bu bulgu için zaten bekleyen bir silme talebi var.');
         if (f.status === 'PENDING_REVIEW') throw new ConflictException('Kapanış değerlendirmesindeki bulgu için silme talebi açılamaz; önce iade edilmeli.');
         return this.prisma.$transaction(async (tx) => {

@@ -99,7 +99,7 @@ interface Finding {
     } | null; // PARTIAL erişimde (yalnız kendi aksiyonu) backend özet göndermez
     accessLevel?: 'PARTIAL';
     createdAt: string; updatedAt: string;
-    deletionRequestedAt?: string | null; closureNote?: string | null; closureReturnReason?: string | null;
+    deletionRequestedAt?: string | null; deletedAt?: string | null; closureNote?: string | null; closureReturnReason?: string | null;
 }
 
 // ─── Config ───────────────────────────────────────────────────────────────────
@@ -553,7 +553,9 @@ export default function FindingDetailPage() {
                         {finding.status === 'PENDING_REVIEW'
                             ? <StatusBadge variant="warning" dot>Kapanış değerlendirmesinde</StatusBadge>
                             : <StatusBadge variant={resCfg.variant} dot>{resCfg.label}</StatusBadge>}
-                        {finding.deletionRequestedAt && <StatusBadge variant="critical" dot>Silme talebi onayda</StatusBadge>}
+                        {finding.deletedAt
+                            ? <StatusBadge variant="neutral" dot>Silindi</StatusBadge>
+                            : finding.deletionRequestedAt && <StatusBadge variant="critical" dot>Silme talebi onayda</StatusBadge>}
                         {isOverdue && <StatusBadge variant="critical" dot>{Math.max(1, Math.abs(daysLeft ?? 1))} gün gecikmiş</StatusBadge>}
                         {isApproaching && <StatusBadge variant="warning" dot>{daysLeft} gün kaldı</StatusBadge>}
                     </>

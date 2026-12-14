@@ -46,4 +46,18 @@ describe('Yerel hızlı giriş', () => {
             body: JSON.stringify({ email: 'burak@rmic.com', password: 'unit-test-password' }),
         }));
     });
+
+    it('doğrulama yığınında (PORT=3002) yalnız loopback arka uca iletir; başka adres veya port reddedilir', async () => {
+        process.env.PORT = '3002';
+        process.env.LOCAL_SHORTCUT_AUTH_URL = 'http://localhost:3005/api/auth/login';
+        const upstream = jest.spyOn(global, 'fetch').mockResolvedValue(Response.json({ accessToken: 'a', refreshToken: 'r' }));
+        expect((await POST(loginRequest('manager', 'http://localhost:3000', 'localhost:3000'))).status).toBe(403);
+        expect((await POST(loginRequest('manager', 'http://localhost:3002', 'localhost:3002'))).status).toBe(200);
+        expect(upstream).toHaveBeenCalledWith('http://localhost:3005/api/auth/login', expect.anything());
+
+        upstream.mockClear();
+        process.env.LOCAL_SHORTCUT_AUTH_URL = 'https://grc.example.com/api/auth/login';
+        expect((await POST(loginRequest('manager', 'http://localhost:3002', 'localhost:3002'))).status).toBe(404);
+        expect(upstream).not.toHaveBeenCalled();
+    });
 });
