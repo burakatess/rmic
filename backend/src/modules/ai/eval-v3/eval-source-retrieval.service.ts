@@ -250,7 +250,7 @@ export class EvalSourceRetrievalService {
             try {
                 const vectors = await this.loadVectors([...new Set(rows.map((r) => r.version.id))]);
                 if (vectors.size === 0) {
-                    note.semanticUnavailableReason = 'Kaynak birimleri için embedding indeksi yok.';
+                    note.semanticUnavailableReason = 'Kaynak birimleri için güncel embedding modeliyle indeks yok (yeniden indeksleyin).';
                 } else {
                     const q = await this.embeddings.embedQuery(query.text);
                     if (q.length > 0) {
@@ -297,11 +297,13 @@ export class EvalSourceRetrievalService {
 
     /** Sürüm başına chunk vektörleri; 5 dk bellek önbelleği (sürüm kimliği + chunk sayısı anahtarlı). */
     private async loadVectors(versionIds: string[]): Promise<Map<string, number[]>> {
-        const key = [...versionIds].sort().join('|');
+        const key = `${this.embeddings.modelName}#${[...versionIds].sort().join('|')}`;
         const hit = this.vectorCache.get(key);
         if (hit && Date.now() - hit.at < 5 * 60_000) return hit.vectors;
+        // Yalnız ŞU ANKİ embedding modeliyle üretilmiş vektörler: farklı modelin vektör uzayı
+        // karşılaştırılamaz (boyut aynı olsa bile). Eskiler yeniden indekslenene kadar sözcük aramasına düşülür.
         const chunks = await this.prisma.sourceChunk.findMany({
-            where: { versionId: { in: versionIds }, unitId: { not: null } },
+            where: { versionId: { in: versionIds }, unitId: { not: null }, embedModel: this.embeddings.modelName },
             select: { unitId: true, embedding: true },
         });
         const vectors = new Map<string, number[]>();

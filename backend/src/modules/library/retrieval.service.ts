@@ -309,9 +309,11 @@ export class RetrievalService {
         let scored: { chunk: (typeof chunks)[number]; score: number }[];
         if (this.embeddings.enabled) {
             const [qv] = await this.embeddings.embed([dto.query]);
+            // Farklı modelle üretilmiş vektör karşılaştırılamaz → 0 (yeniden indekslenince düzelir).
+            const model = this.embeddings.modelName;
             scored = chunks.map((c) => ({
                 chunk: c,
-                score: c.embedding.length ? AiEmbeddingService.cosine(qv, c.embedding) : 0,
+                score: c.embedding.length && c.embedModel === model && c.embedding.length === qv?.length ? AiEmbeddingService.cosine(qv, c.embedding) : 0,
             }));
         } else {
             const terms = dto.query.toLowerCase().split(/\s+/).filter((t) => t.length > 2);
