@@ -40,11 +40,11 @@ export function loadAiConfig(): AiRuntimeConfig {
         models: {
             // Doğrulanmış ID'ler (GET /v1/models, Eylül 2026). Ultra-550b çok güçlü
             // ama ücretsiz katmanda çok yavaş (basit istek ~70sn); "super" dengeli.
-            heavy: process.env.AI_HEAVY_MODEL || 'nvidia/nemotron-3-super-120b-a12b',
+            heavy: process.env.AI_HEAVY_MODEL || 'nvidia/nemotron-3.5-super-vl-120b-a12b',
             light: process.env.AI_LIGHT_MODEL || 'nvidia/nemotron-3.5-lightning-30b-a3b',
             vision: process.env.AI_VISION_MODEL || 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
         },
-        embedModel: process.env.AI_EMBED_MODEL || 'nvidia/nemotron-3-embed-1b',
+        embedModel: process.env.AI_EMBED_MODEL || 'nvidia/nemotron-3.5-embed-1b',
         evalModel: (process.env.AI_EVAL_MODEL || '').trim() || null,
         maxTokens: Number(process.env.AI_MAX_TOKENS || 4096),
         timeoutMs: Number(process.env.AI_TIMEOUT_MS || 180000),

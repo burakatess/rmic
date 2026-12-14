@@ -244,7 +244,7 @@ describe('E2E — AI Kontrol & Kanıt Değerlendirme v3', () => {
             const t = await prisma.uploadTicket.create({ data: { fileName: `2026/12/e2e-${n}.jpg`, originalName: 'kanit.jpg', mimeType: 'image/jpeg', sizeBytes: 2319831, uploadedById: owner, expiresAt: new Date(Date.now() + 3600_000) } });
             return { uploadId: t.id, fileName: t.fileName, originalName: t.originalName, mimeType: t.mimeType, sizeBytes: t.sizeBytes };
         };
-        const post = (body: unknown) => request(app.getHttpServer()).post(`/ai/eval-sessions/${session.id}/attachments`).set('Authorization', `Bearer ${adminToken}`).send(body);
+        const post = (body: object) => request(app.getHttpServer()).post(`/ai/eval-sessions/${session.id}/attachments`).set('Authorization', `Bearer ${adminToken}`).send(body);
 
         // /uploads yanıtı olduğu gibi gönderilir (uploadId dahil) — önceden 400 "property uploadId should not exist".
         const meta = await ticket(admin.id, 'a');

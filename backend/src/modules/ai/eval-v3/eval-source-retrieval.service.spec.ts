@@ -21,6 +21,7 @@ function make(opts: { rows?: any[]; embeddingsEnabled?: boolean; embedFails?: bo
     };
     const embeddings: any = {
         enabled: opts.embeddingsEnabled ?? false,
+        modelName: 'embed-v2',
         embedQuery: jest.fn(async () => { if (opts.embedFails) throw new Error('bağlantı hatası'); return [1, 0, 0]; }),
     };
     return { svc: new EvalSourceRetrievalService(prisma, embeddings), prisma, embeddings };
@@ -71,6 +72,14 @@ describe('EvalSourceRetrievalService.retrieve', () => {
         expect(r.note.method).toBe('HYBRID');
         expect(r.note.semanticUsed).toBe(true);
         expect(r.note.candidates.find((c) => c.unitId === 'u-tls')?.semantic).toBeCloseTo(1, 3);
+    });
+
+    it('yalnız güncel embedding modelinin vektörleri istenir; eski model indeksi varsa sözcük aramasına düşer', async () => {
+        const { svc, prisma } = make({ rows: [tlsRow, logRow], embeddingsEnabled: true, chunks: [] });
+        const r = await svc.retrieve(q);
+        expect(prisma.sourceChunk.findMany.mock.calls[0][0].where.embedModel).toBe('embed-v2');
+        expect(r.note.method).toBe('LEXICAL_ONLY');
+        expect(r.note.semanticUnavailableReason).toContain('yeniden indeksleyin');
     });
 
     it('havuz boşsa (kaynaklar içe aktarılmamış) boş döner ve nedeni yazar — madde uydurtmaz', async () => {
