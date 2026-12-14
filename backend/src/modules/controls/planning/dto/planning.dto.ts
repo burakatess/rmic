@@ -168,3 +168,23 @@ export class ImportRowsDto {
     @IsOptional() @IsIn(['all', 'valid']) mode?: 'all' | 'valid';
     @IsOptional() @IsBoolean() dryRun?: boolean;
 }
+
+export const YEAR_TRANSFER_GROUPS = ['INVENTORY', 'PARAMETERS', 'TEAM', 'RISKS', 'REGULATIONS', 'ORGANIZATION', 'CALENDAR', 'ASSIGNMENTS'] as const;
+export type YearTransferGroup = typeof YEAR_TRANSFER_GROUPS[number];
+
+export class PlanningYearTransferDto {
+    @IsInt() @Min(2000) @Max(2100) sourceYear: number;
+    @IsInt() @Min(2000) @Max(2100) targetYear: number;
+    @IsArray() @ArrayMaxSize(YEAR_TRANSFER_GROUPS.length) @IsIn(YEAR_TRANSFER_GROUPS, { each: true }) groups: YearTransferGroup[];
+    @IsBoolean() preview: boolean;
+}
+
+export class UpdatePlanningOrganizationDto {
+    @IsIn(['GMY', 'DIRECTORATE', 'UNIT']) kind: 'GMY' | 'DIRECTORATE' | 'UNIT';
+    @IsString() @IsNotEmpty() @MaxLength(100) id: string;
+    @IsString() @IsNotEmpty() @MaxLength(200) name: string;
+    @IsOptional() @IsString() @MaxLength(100) parentId?: string | null;
+    @IsOptional() @IsIn(['UNIT', 'SERVICE', 'TEAM']) unitKind?: 'UNIT' | 'SERVICE' | 'TEAM';
+    @IsOptional() @IsString() @MaxLength(100) parentUnitId?: string | null;
+    @IsBoolean() isActive: boolean;
+}

@@ -102,7 +102,7 @@ export default function ControlTestDetailPage() {
     const [loading, setLoading] = useState(true);
     const [notFound, setNotFound] = useState(false);
 
-    const [form, setForm] = useState({ resultText: '', evidenceSummary: '', findingStatus: null as string | null });
+    const [form, setForm] = useState({ resultText: '', evidenceSummary: '', actualHours: '', findingStatus: null as string | null });
     const [findingLinks, setFindingLinks] = useState<LinkedFinding[]>([]);
     const appendToResult = useCallback((text: string) => {
         if (!text) return;
@@ -152,6 +152,7 @@ export default function ControlTestDetailPage() {
             const hasFindings = (t.findings?.length ?? 0) > 0;
             setForm({
                 resultText: t.resultText || '',
+                actualHours: typeof t.actualHours === 'number' ? String(t.actualHours) : '',
                 evidenceSummary: t.evidenceSummary || '',
                 findingStatus: t.findingStatus ?? (hasFindings ? 'BULGUSU_VAR' : null),
             });
@@ -196,7 +197,7 @@ export default function ControlTestDetailPage() {
 
     const doSave = useCallback((): Promise<boolean> => {
         const testId2 = test?.id;
-        const snapshot = { resultText: form.resultText, evidenceSummary: form.evidenceSummary, findingStatus: form.findingStatus, stepObservations: [...stepObservations] };
+        const snapshot = { actualHours: form.actualHours, resultText: form.resultText, evidenceSummary: form.evidenceSummary, findingStatus: form.findingStatus, stepObservations: [...stepObservations] };
         const run = async (): Promise<boolean> => {
             if (!testId2) return false;
             setSaveStatus('saving');
@@ -204,6 +205,7 @@ export default function ControlTestDetailPage() {
                 const obsPayload = snapshot.stepObservations.map((observation, index) => ({ index, observation }));
                 const updated = await api.saveTestDraft(testId2, {
                     resultText: snapshot.resultText,
+                    actualHours: snapshot.actualHours === '' ? null : Number(snapshot.actualHours),
                     evidenceSummary: snapshot.evidenceSummary,
                     findingStatus: snapshot.findingStatus ?? undefined,
                     stepObservations: obsPayload,
@@ -249,7 +251,7 @@ export default function ControlTestDetailPage() {
         if (!userEditedRef.current) return;
         scheduleSave();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [form.resultText, form.evidenceSummary, form.findingStatus, stepObservations]);
+    }, [form.resultText, form.evidenceSummary, form.findingStatus, form.actualHours, stepObservations]);
 
     const flushSave = useCallback(async (): Promise<boolean> => {
         if (saveTimer.current) clearTimeout(saveTimer.current);
@@ -556,6 +558,14 @@ export default function ControlTestDetailPage() {
 
             <div className="bg-white rounded-2xl border border-slate-200 p-5">
                 <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-3">Gerçekleştirilen Test / Genel Değerlendirme</p>
+                <label className="mb-3 block text-sm font-medium text-slate-700">Gerçekleşen iş yükü (saat)
+                    <input type="number" min={0} max={10000} step={0.01} disabled={!canEditContent}
+                        value={form.actualHours} className="ml-2 w-28 rounded-md border border-slate-300 px-2 py-1"
+                        onChange={event => {
+                            userEditedRef.current = true;
+                            setForm(previous => ({ ...previous, actualHours: event.target.value }));
+                        }} />
+                </label>
                 <RichTextArea
                     value={form.resultText}
                     onChange={(v) => { userEditedRef.current = true; setForm(p => ({ ...p, resultText: v })); }}

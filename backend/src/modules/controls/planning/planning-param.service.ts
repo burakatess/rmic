@@ -1,3 +1,4 @@
+import { loadOrganization } from './planning-organization';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma';
@@ -22,14 +23,15 @@ export class PlanningParamService {
     // ─────────────────────────────── yıllar
 
     async listYears() {
-        const [years, drafts, scopeYears] = await Promise.all([
+        const [years, drafts, scopeYears, inventoryYears] = await Promise.all([
             this.prisma.planningYear.findMany({ orderBy: { year: 'asc' } }),
             this.prisma.annualPlanDraft.findMany({ select: { year: true, status: true, revision: true, approvedAt: true, lastAppliedAt: true } }),
             this.prisma.controlYearScope.findMany({ select: { year: true }, distinct: ['year'] }),
+            this.prisma.controlInventoryYear.findMany({ select: { year: true }, distinct: ['year'] }),
         ]);
         const byYear = new Map<number, any>();
         for (const y of years) byYear.set(y.year, { ...y, defined: true });
-        for (const s of scopeYears) if (!byYear.has(s.year)) byYear.set(s.year, { year: s.year, status: 'ACTIVE', defined: false });
+        for (const s of [...scopeYears, ...inventoryYears]) if (!byYear.has(s.year)) byYear.set(s.year, { year: s.year, status: 'ACTIVE', defined: false });
         for (const d of drafts) if (!byYear.has(d.year)) byYear.set(d.year, { year: d.year, status: 'ACTIVE', defined: false });
         const draftByYear = new Map(drafts.map((d) => [d.year, d]));
         return [...byYear.values()].sort((a, b) => a.year - b.year).map((y) => {
@@ -93,6 +95,10 @@ export class PlanningParamService {
             : DEFAULT_PLANNING_PARAMS.map((p) => ({ year, group: p.group, code: p.code, name: p.name, description: p.description ?? null, parentCode: p.parentCode ?? null,
                 value: p.value === null || p.value === undefined ? Prisma.JsonNull : (p.value as Prisma.InputJsonValue), isActive: p.isActive !== false, isSystem: !!p.isSystem, sortOrder: p.sortOrder ?? 0 }));
         const created = await db.planningYear.create({ data: { year, status: 'ACTIVE', copiedFromYear: source, note: opts.note ?? null, createdById: userId } });
+        const organization = await loadOrganization(db);
+        await db.planningOrganizationYear.createMany({
+            data: [{ year, definition: organization as unknown as Prisma.InputJsonObject }], skipDuplicates: true,
+        });
         if (rows.length) await db.planningParameter.createMany({ data: rows, skipDuplicates: true });
         let teamCopied = 0;
         if (opts.copyTeam !== false && source) {

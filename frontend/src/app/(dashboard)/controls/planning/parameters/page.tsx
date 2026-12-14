@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, ConfirmDialog, Modal, Tabs } from '@/components/ui';
 import { useToast } from '@/components/ui/Toast';
@@ -14,7 +15,7 @@ const inp = 'w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm';
 /** Parametre Yönetimi — yıl bazlı parametre setleri, resmî tatiller, planlama yılları ve birimler. Her değişiklik yetki + denetim izine tabidir. */
 export default function ParametersPage() {
     const { year, years, reload, reloadYears } = usePlanning();
-    const [tab, setTab] = useState('params');
+    const [tab, setTab] = useState(useSearchParams().get('tab') === 'years' ? 'years' : 'params');
     const selectedYear = years.find(item => item.year === year);
     return (
         <>

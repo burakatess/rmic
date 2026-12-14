@@ -9,6 +9,8 @@ import {
     LoadingState, EmptyState, ErrorState, Modal,
 } from '@/components/ui';
 import type { ColumnDef } from '@/components/ui';
+import OperationalControlTests from '@/components/controls/OperationalControlTests';
+import OperationalControlPeriods from '@/components/controls/OperationalControlPeriods';
 import { AnnualPlanStepper, PlanDecisionDialog, PlanDecisionHistory, PlanRevisionList } from '@/components/controls/AnnualPlanLifecycle';
 import planningApi from '@/lib/planning-api';
 import { readPlanningYear, rememberPlanningYear } from '@/components/controls/planning/PlanningContext';
@@ -61,8 +63,8 @@ const MONTH_ABBR_TR = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu',
 function describeSchedule(row: AnnualPlanRow): string {
     switch (row.effectiveFrequency) {
         case 'MONTHLY': return 'Her ay — otomatik';
-        case 'WEEKLY': return 'Her Cuma — otomatik';
-        case 'DAILY': return 'Otomatik task üretilmiyor';
+        case 'WEEKLY': return 'Haftalık uygulama · ayda bir test';
+        case 'DAILY': return 'Günlük uygulama · ayda bir test';
         case 'BIMONTHLY':
         case 'QUARTERLY':
         case 'FOUR_MONTHLY':
@@ -92,12 +94,39 @@ function describeSchedule(row: AnnualPlanRow): string {
 export default function AnnualPlanPage() {
     return (
         <Suspense fallback={<PageShell><LoadingState message="Yıllık Plan yükleniyor..." /></PageShell>}>
-            <PermissionGate permission="control:*" fallback={
-                <PageShell><EmptyState title="Yıllık plan için yetkiniz yok" /></PageShell>
-            }>
-                <AnnualPlanPageContent />
-            </PermissionGate>
+            <AnnualPlanViews />
         </Suspense>
+    );
+}
+
+function AnnualPlanViews() {
+    const search = useSearchParams();
+    const year = readPlanningYear(search);
+    const view = search.get('view');
+    const { hasPermission } = useAuth();
+    const tabs = [
+        { label: 'Planlama', value: 'planning', permission: 'control:*' },
+        { label: 'Kontrol testleri', value: 'tests', permission: 'control:test' },
+        { label: 'Dönem kontrolleri', value: 'periods', permission: 'control:view' },
+    ].filter(tab => hasPermission(tab.permission));
+    const selection = tabs.find(tab => tab.value === view) ?? tabs[0];
+    if (!selection) return <PageShell><EmptyState title="Yıllık plan için yetkiniz yok" /></PageShell>;
+
+    return (
+        <>
+            <nav aria-label="Yıllık BT İç Kontrol Planı görünümleri" className="mb-3 flex flex-wrap gap-2">
+                {tabs.map(tab => (
+                    <Link key={tab.value} href={`/controls/annual-plan?year=${year}&view=${tab.value}`}
+                        aria-current={selection.value === tab.value ? 'page' : undefined}
+                        className={`rounded-md px-3 py-1.5 text-sm font-semibold ${selection.value === tab.value ? 'bg-blue-600 text-white' : 'bg-white text-slate-700'}`}>
+                        {tab.label}
+                    </Link>
+                ))}
+            </nav>
+            {selection.value === 'tests' && <OperationalControlTests key={year} />}
+            {selection.value === 'periods' && <OperationalControlPeriods key={year} />}
+            {selection.value === 'planning' && <AnnualPlanPageContent key={year} />}
+        </>
     );
 }
 
@@ -116,6 +145,7 @@ function AnnualPlanPageContent() {
     const [changedOnly, setChangedOnly] = useState(searchParams.get('changed') === '1');
     const [page, setPage] = useState(Number(searchParams.get('page')) || 1);
     const focusControlId = searchParams.get('controlId') || undefined;
+    const selectedForApply = searchParams.getAll('generateControl');
 
     const [workspace, setWorkspace] = useState<AnnualPlanWorkspace | null>(null);
     const [loading, setLoading] = useState(true);
@@ -210,6 +240,7 @@ function AnnualPlanPageContent() {
         if (missingOnly) params.set('missing', '1');
         if (changedOnly) params.set('changed', '1');
         if (page !== 1) params.set('page', String(page));
+        for (const id of selectedForApply) params.append('generateControl', id);
         router.replace(`/controls/annual-plan?${params.toString()}`, { scroll: false });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [year, scope, directorateIds, search, frequencyFilter, scopeFilter, missingOnly, changedOnly, page]);
@@ -462,7 +493,7 @@ function AnnualPlanPageContent() {
         const context = { year, revision: workspace.draftRevision };
         if (unsavedCount > 0) { toastError('Önce kaydedin', 'Önizleme, kaydedilmiş taslağı kullanır. Lütfen önce "Taslağı Kaydet" yapın.'); return; }
         try {
-            const preview = await api.previewAnnualPlanApply(year);
+            const preview = await api.previewAnnualPlanApply(year, workspace.draftStatus === 'APPROVED' ? selectedForApply : undefined);
             if (requestId !== previewRequestId.current) return;
             setAssignmentDecisions(preview.savedAssignmentDecisions ?? []);
             setPreviewContext(context);
@@ -477,7 +508,7 @@ function AnnualPlanPageContent() {
         if (!workspace || !previewContext || previewContext.year !== year || workspace.year !== year) return;
         setApplying(true);
         try {
-            const result = await api.applyAnnualPlan(previewContext.year, previewContext.revision, assignmentDecisions);
+            const result = await api.applyAnnualPlan(previewContext.year, previewContext.revision, assignmentDecisions, selectedForApply);
             if (!result.applied) {
                 await openPreview();
                 toastError('Uygulanamadı', 'Çözülmemiş çatışmalar/eksik takvimler var. Önizlemeyi tekrar kontrol edin.');
@@ -1241,6 +1272,13 @@ function AnnualPlanPageContent() {
                             <b>{previewData.taskSummary.toCreate} task oluşturulacak</b>, {previewData.taskSummary.toCancel} task iptal edilecek, {previewData.taskSummary.protectedCount} devam eden/tamamlanmış task korunacak.
                         </p>
 
+                        {!!previewData.retrospectivePlans?.length && (
+                            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                                <p className="font-semibold">Geçmiş dönem test istekleri</p>
+                                {previewData.retrospectivePlans.map(item => <p key={item.controlId}>{item.code} · {item.reason}</p>)}
+                            </div>
+                        )}
+
                         {previewData.missingSchedule.length > 0 && (
                             <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
                                 <p className="text-xs font-bold text-amber-700 mb-1">Eksik takvim — plan bu kontroller nedeniyle uygulanamaz:</p>
@@ -1311,7 +1349,7 @@ function AnnualPlanPageContent() {
                             <PermissionGate permission="control:*">
                                 {workspace?.draftStatus === 'APPROVED' ? (
                                     <Button variant="primary" onClick={applyPlan} disabled={applying || hasUnresolvedPlanConflicts(previewData, assignmentDecisions)}>
-                                        {applying ? 'Uygulanıyor...' : hasUnresolvedPlanConflicts(previewData, assignmentDecisions) ? 'Eksikleri ve görev kararlarını tamamlayın' : 'Planı Uygula ve Görevleri Oluştur'}
+                                        {applying ? 'Uygulanıyor...' : hasUnresolvedPlanConflicts(previewData, assignmentDecisions) ? 'Eksikleri ve görev kararlarını tamamlayın' : selectedForApply.length ? 'Seçili Kontrollerin Testlerini Üret' : 'Kontrol Testlerini Üret'}
                                     </Button>
                                 ) : workspace && ['OPEN', 'CHANGES_REQUESTED', 'IN_REVIEW', 'APPLIED'].includes(workspace.draftStatus) ? (
                                     <Button variant="primary" onClick={submitForApproval} disabled={transitioning || hasUnresolvedPlanConflicts(previewData, assignmentDecisions)}>

@@ -1,8 +1,4 @@
-/**
- * Dönem Kontrolü kodu — "{yıl}.{ana kontrol kodu}" (örn. 2027.BTK.0042).
- * Sayaç GEREKMEZ: ControlYearScope zaten @@unique([controlId, year]),
- * bu kod o ilişkiden BİREBİR türetildiği için kendiliğinden çakışmasız.
- */
+/** Bir kontrolün yıllık planlama kimliği. */
 export function computePeriodCode(controlCode: string, year: number): string {
-    return `${year}.${controlCode}`;
+    return `${year}-${controlCode}`;
 }

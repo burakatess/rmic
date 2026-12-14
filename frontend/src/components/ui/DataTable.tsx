@@ -56,6 +56,7 @@ interface DataTableProps<T> {
   data: T[];
   rowKey: (item: T) => string;
   onRowClick?: (item: T) => void;
+  groupLabel?: (item: T) => string;
   selectedRows?: Set<string>;
   onRowSelect?: (id: string) => void;
   onSelectAll?: () => void;
@@ -103,6 +104,7 @@ export function DataTable<T>({
   data,
   rowKey,
   onRowClick,
+  groupLabel,
   selectedRows,
   onRowSelect,
   onSelectAll,
@@ -574,9 +576,18 @@ export function DataTable<T>({
               data.map((item, idx) => {
                 const key = rowKey(item);
                 const isSelected = selectedRows?.has(key);
+                const group = groupLabel?.(item);
                 return (
+                  <React.Fragment key={key}>
+                    {group && (idx === 0 || group !== groupLabel?.(data[idx - 1])) && (
+                      <tr>
+                        <th scope="rowgroup" colSpan={visibleColumns.length + (showCheckbox ? 1 : 0)}
+                          className="border-y border-slate-200 bg-slate-100 px-3 py-1.5 text-left text-xs font-semibold text-slate-700">
+                          {group}
+                        </th>
+                      </tr>
+                    )}
                   <tr
-                    key={key}
                     className={`
                       group transition-colors duration-100
                       ${isSelected ? 'bg-blue-50/50' : 'hover:bg-slate-50/50'}
@@ -611,6 +622,7 @@ export function DataTable<T>({
                       </td>
                     ))}
                   </tr>
+                  </React.Fragment>
                 );
               })
             )}

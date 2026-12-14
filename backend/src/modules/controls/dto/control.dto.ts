@@ -10,6 +10,7 @@ export enum ControlFrequency { DAILY = 'DAILY', WEEKLY = 'WEEKLY', MONTHLY = 'MO
 export enum FindingTestStatusDto { BULGUSU_YOK = 'BULGUSU_YOK', BULGUSU_VAR = 'BULGUSU_VAR' }
 
 export class CompleteControlTestDto {
+    @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(10000) actualHours?: number | null;
     @IsOptional() @IsEnum(FindingTestStatusDto) findingStatus?: FindingTestStatusDto;
     @IsOptional() @IsString() @MaxLength(10000) resultText?: string;
     @IsOptional() @IsString() @MaxLength(10000) evidenceSummary?: string;
@@ -72,6 +73,7 @@ export class CopyControlDto {
 }
 
 export class CreateControlDto extends ControlPlanningFieldsDto {
+    @IsOptional() @IsInt() @Min(2000) @Max(2100) planningYear?: number;
     @IsOptional() @IsString() @MaxLength(100) controlId?: string;
     @IsOptional() @IsString() @MaxLength(500) name?: string;
     @IsOptional() @IsString() @MaxLength(10000) description?: string;
@@ -98,6 +100,7 @@ export class CreateControlDto extends ControlPlanningFieldsDto {
 }
 
 export class UpdateControlDto extends ControlPlanningFieldsDto {
+    @IsOptional() @IsInt() @Min(2000) @Max(2100) planningYear?: number;
     @IsOptional() @IsString() @MaxLength(100) controlId?: string;
     @IsOptional() @IsString() @MaxLength(500) name?: string;
     @IsOptional() @IsString() @MaxLength(10000) description?: string;
@@ -131,6 +134,7 @@ export class StepObservationDto {
 }
 
 export class SaveTestDraftDto {
+    @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(10000) actualHours?: number | null;
     @IsOptional() @IsString() @MaxLength(10000) resultText?: string;
     @IsOptional() @IsString() @MaxLength(10000) evidenceSummary?: string;
     @IsOptional() @IsIn(['BULGUSU_YOK', 'BULGUSU_VAR']) findingStatus?: string;
@@ -154,4 +158,16 @@ export class CreateControlTestDto {
 /** Kontrol testine bağlı bulgu kümesi (tamamı gönderilir; eklenen/çıkarılan sunucuda hesaplanır). */
 export class SetFindingLinksDto {
     @IsArray() @ArrayMaxSize(50) @IsString({ each: true }) @MaxLength(64, { each: true }) findingIds: string[];
+}
+
+export class ControlInventoryQueryDto {
+    @IsOptional() @Type(() => Number) @IsInt() @Min(2000) @Max(2100) planningYear?: number;
+}
+
+export class UpdateAnnualControlMappingDto {
+    @IsInt() @Min(2000) @Max(2100) planningYear: number;
+    @IsIn(['RISK', 'REGULATION']) kind: 'RISK' | 'REGULATION';
+    @IsString() @MinLength(1) @MaxLength(100) targetId: string;
+    @IsBoolean() linked: boolean;
+    @IsOptional() @IsIn(['PRIMARY', 'SECONDARY']) mappingType?: 'PRIMARY' | 'SECONDARY';
 }

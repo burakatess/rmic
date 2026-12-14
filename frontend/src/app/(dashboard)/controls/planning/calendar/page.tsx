@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button, Modal, Tabs } from '@/components/ui';
 import { useToast } from '@/components/ui/Toast';
 import planningApi from '@/lib/planning-api';
@@ -10,7 +10,7 @@ import { usePlanning } from '@/components/controls/planning/PlanningContext';
 import { Card, PlanningGate, PlanningHeader, SimpleTable, WarningsPanel } from '@/components/controls/planning/PlanningChrome';
 import { PlanFilterBar, usePlanFilter } from '@/components/controls/planning/PlanningFilters';
 import { MONTHS, MSHORT, monthsText, n0, n1, pct, quarterSum, toneClass, utilTone } from '@/components/controls/planning/planning-format';
-import type { PlanRow } from '@/types/planning';
+import type { MonthAssignment, PlanRow } from '@/types/planning';
 
 const EDITABLE_STATUSES = [null, 'OPEN', 'CHANGES_REQUESTED', 'APPLIED'];
 
@@ -23,7 +23,23 @@ export default function CalendarPage() {
     const [move, setMove] = useState<PlanRow | null>(null);
     const [newRef, setNewRef] = useState<number | null>(null);
     const [saving, setSaving] = useState(false);
-    const { f, setF, rows } = usePlanFilter();
+    const [retrospective, setRetrospective] = useState<{ row: PlanRow; reason: string }>();
+    const [assignmentRow, setAssignmentRow] = useState<PlanRow>();
+    const [assignment, setAssignment] = useState<MonthAssignment>({ month: 1, assigneeId: '', secondControllerId: '' });
+    const [selected, setSelected] = useState<Set<string>>(() => new Set());
+    const [dragging, setDragging] = useState<string>();
+    type MoveEntry = { row: PlanRow; from: number; to: number };
+    const [undo, setUndo] = useState<MoveEntry[]>([]);
+    const [redo, setRedo] = useState<MoveEntry[]>([]);
+    useEffect(() => {
+        setSelected(new Set());
+        setMove(null);
+        setAssignmentRow(undefined);
+        setRetrospective(undefined);
+        setUndo([]);
+        setRedo([]);
+    }, [year]);
+    const { f, setF, rows } = usePlanFilter({ scope: 'all' });
 
     const editable = !!data && mode === 'plan' && data.yearInfo.yearStatus !== 'ARCHIVED' && EDITABLE_STATUSES.includes(data.yearInfo.planStatus as any);
     const sys = data?.sys ?? {};
@@ -51,25 +67,111 @@ export default function CalendarPage() {
         return [];
     }, [data, rows, view, names]);
 
-    const openMove = (r: PlanRow) => { setMove(r); setNewRef(r.referenceMonth ?? r.months[0] ?? null); };
-    const saveMove = async () => {
-        if (!move || !data || newRef == null) return;
+    const openMove = (row: PlanRow, target?: number) => {
+        const interval = REFERENCE_MONTH_INTERVAL[row.frequency];
+        setMove(row);
+        setNewRef(target === undefined ? row.referenceMonth ?? row.months[0] ?? null : ((target - 1) % interval) + 1);
+    };
+
+    const writeMove = async (row: PlanRow, referenceMonth: number) => {
+        if (!data || saving || !editable) return false;
         setSaving(true);
         try {
-            await planningApi.planDraftItems(year, data.meta.draftRevision, [{ controlId: move.controlId, inScope: true, frequency: move.frequency, referenceMonth: newRef, reason: 'Takvimden ay taşıma' }]);
-            toast.success('Takvim güncellendi', `${move.code}: ${monthsText(computeMonthGroup(move.frequency, newRef))}. Kapasite ve iş yükü yeniden hesaplandı.`);
+            await planningApi.planDraftItems(year, data.meta.draftRevision, [{
+                controlId: row.controlId, inScope: true, frequency: row.frequency, referenceMonth, reason: 'Takvimden ay taşıma',
+            }]);
+            toast.success('Takvim güncellendi', `${row.code} · ${monthsText(computeMonthGroup(row.frequency, referenceMonth))}`);
             setMove(null);
             await reload();
-        } catch (e: any) {
-            toast.error('Takvim güncellenemedi', e?.message);
+            return true;
+        } catch (error) {
+            toast.error('Takvim güncellenemedi', error instanceof Error ? error.message : undefined);
+            return false;
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const saveMove = async () => {
+        if (!move || newRef == null) return;
+        const from = move.referenceMonth ?? move.months[0];
+        if (from === undefined) return;
+        if (from === newRef) { setMove(null); return; }
+        if (await writeMove(move, newRef)) {
+            setUndo(entries => [...entries, { row: move, from, to: newRef }]);
+            setRedo([]);
+        }
+    };
+
+    const replay = async (reverse: boolean) => {
+        const stack = reverse ? undo : redo;
+        const entry = stack.at(-1);
+        if (!entry || !await writeMove(entry.row, reverse ? entry.from : entry.to)) return;
+        if (reverse) {
+            setUndo(entries => entries.slice(0, -1));
+            setRedo(entries => [...entries, entry]);
+        } else {
+            setRedo(entries => entries.slice(0, -1));
+            setUndo(entries => [...entries, entry]);
+        }
+    };
+
+    const openAssignments = (row: PlanRow, selectedMonth: number) => {
+        setAssignmentRow(row);
+        setAssignment(row.monthAssignments?.find(entry => entry.month === selectedMonth) ?? {
+            month: selectedMonth, assigneeId: row.assigneeId ?? '', secondControllerId: row.secondControllerId ?? '',
+        });
+    };
+
+    const saveAssignment = async (clear: boolean) => {
+        if (!assignmentRow || !data || saving) return;
+        const monthAssignments = (assignmentRow.monthAssignments ?? []).filter(entry => entry.month !== assignment.month);
+        if (!clear) monthAssignments.push(assignment);
+        setSaving(true);
+        try {
+            await planningApi.planDraftItems(year, data.meta.draftRevision, [{
+                controlId: assignmentRow.controlId, inScope: true, monthAssignments,
+            }]);
+            setAssignmentRow(undefined);
+            await reload();
+            toast.success('Ay ataması taslağa kaydedildi', `${MONTHS[assignment.month - 1]} ${year}`);
+        } catch (error) {
+            toast.error('Ay ataması kaydedilemedi', error instanceof Error ? error.message : undefined);
         } finally { setSaving(false); }
     };
+
+    async function saveRetrospective(reason: string | null) {
+        if (!retrospective || !data || saving) return;
+        setSaving(true);
+        try {
+            await planningApi.planDraftItems(year, data.meta.draftRevision, [{
+                controlId: retrospective.row.controlId, inScope: true, retrospectiveReason: reason,
+            }]);
+            setRetrospective(undefined);
+            await reload();
+            toast.success(reason ? 'Geçmiş dönem isteği taslağa alındı' : 'Geçmiş dönem isteği kaldırıldı');
+        } catch (error) {
+            toast.error('İstek kaydedilemedi', error instanceof Error ? error.message : undefined);
+        } finally { setSaving(false); }
+    }
+
+    const planQuery = new URLSearchParams({ year: String(year) });
+    const selectionQuery = new URLSearchParams(planQuery);
+    for (const id of selected) selectionQuery.append('generateControl', id);
+    const projected = move && newRef != null ? computeMonthGroup(move.frequency, newRef) : [];
 
     const totalsRow = (label: string, vals: React.ReactNode[], total: React.ReactNode) => [<b key="l">{label}</b>, ...vals, <b key="t">{total}</b>];
 
     return (
         <>
-            <PlanningHeader title="Yıllık Kontrol Takvimi" description="Planlanan kontrol uygulamaları, aylık yoğunluk ve kapasite aşımı uyarıları" />
+            <PlanningHeader title="Yıllık Kontrol Takvimi" description="Planlanan kontrol uygulamaları, aylık yoğunluk ve kapasite aşımı uyarıları" actions={
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <Button size="sm" variant="outline" onClick={() => replay(true)} disabled={!editable || !undo.length || saving}>Geri al</Button>
+                    <Button size="sm" variant="outline" onClick={() => replay(false)} disabled={!editable || !redo.length || saving}>Yeniden uygula</Button>
+                    <Link className="font-semibold text-blue-700 hover:underline" href={`/controls/annual-plan?${planQuery}`}>Kontrol Testlerini Üret</Link>
+                    {selected.size > 0 && <Link className="font-semibold text-blue-700 hover:underline" href={`/controls/annual-plan?${selectionQuery}`}>Seçili Kontrollerin Testlerini Üret ({selected.size})</Link>}
+                </div>
+            } />
             <PlanningGate>
                 {data && (
                     <div className="space-y-4">
@@ -78,10 +180,10 @@ export default function CalendarPage() {
                             { key: 'matrix', label: 'Yıllık matris' }, { key: 'month', label: 'Aylık görünüm' }, { key: 'quarter', label: 'Çeyreklik görünüm' },
                             { key: 'person', label: 'Personel bazlı' }, { key: 'dir', label: 'Organizasyon bazlı' }, { key: 'freq', label: 'Periyot bazlı' }, { key: 'area', label: 'Kategori bazlı' },
                         ]} />
-                        <PlanFilterBar f={f} setF={setF} count={rows.length} />
+                        <PlanFilterBar f={f} setF={setF} count={rows.length} showScope />
 
                         {view === 'matrix' && (
-                            <Card title={`${year} yıllık takvim (Ocak–Aralık)`} actions={<span className="text-xs text-slate-500">{editable ? 'Dönemsel kontrolün aylarını değiştirmek için satırdaki “Taşı” düğmesini kullanınız.' : 'Plan bu durumda düzenlenemez (salt okunur).'}</span>}>
+                            <Card title={`${year} yıllık takvim (Ocak–Aralık)`} actions={<span className="text-xs text-slate-500">{editable ? 'Dönemsel bir ayı aynı satırdaki hedef aya sürükleyin veya Taşı düğmesini kullanın.' : 'Plan bu durumda düzenlenemez (salt okunur).'}</span>}>
                                 <div className="overflow-auto" style={{ maxHeight: '70vh' }}>
                                     <table className="min-w-full text-xs">
                                         <thead className="sticky top-0 z-10 bg-slate-50">
@@ -115,19 +217,51 @@ export default function CalendarPage() {
                                                 return (
                                                     <tr key={r.controlId} className="border-b border-slate-100 hover:bg-slate-50/60">
                                                         <td className="max-w-[360px] px-2 py-1.5">
+                                                            <input type="checkbox" aria-label={`${r.code} seç`} checked={selected.has(r.controlId)} disabled={!r.inDraft}
+                                                                className="mr-2" onChange={event => setSelected(current => {
+                                                                    const next = new Set(current);
+                                                                    if (event.target.checked) next.add(r.controlId);
+                                                                    else next.delete(r.controlId);
+                                                                    return next;
+                                                                })} />
                                                             <Link href={`/controls/${r.controlId}`} className="font-semibold text-blue-700 hover:underline">{r.code}</Link>
                                                             <span className="ml-1 text-slate-500">{names.dir(r.directorateId)}</span>
                                                             <div className="truncate text-slate-500" title={r.name}>{r.name}</div>
+                                                            {!r.inScope && <span className="text-slate-500">Planlanmadı</span>}
                                                         </td>
                                                         <td className="whitespace-nowrap px-2 py-1.5 text-slate-600">{r.freqName}</td>
                                                         {r.counts.map((c, i) => (
-                                                            <td key={i} className="px-1 py-1.5 text-center">
-                                                                {c > 0 && <span title={`${MONTHS[i]}: ${c} uygulama · ${n1(r.monthlyWL[i])} s`}
+                                                            <td key={i} className="px-1 py-1.5 text-center" data-occurrence-id={r.occurrences?.find(
+                                                                entry => new Date(entry.plannedDate).getMonth() === i,
+                                                            )?.id}
+                                                                onDragOver={event => { if (dragging === r.controlId) event.preventDefault(); }}
+                                                                onDrop={event => {
+                                                                    if (dragging !== r.controlId) return;
+                                                                    event.preventDefault();
+                                                                    setDragging(undefined);
+                                                                    openMove(r, i + 1);
+                                                                }}>
+                                                                {c > 0 && <span draggable={editable && periodic && r.inScope && !saving}
+                                                                    onDragStart={event => {
+                                                                        event.dataTransfer.setData('text/plain', r.controlId);
+                                                                        setDragging(r.controlId);
+                                                                    }}
+                                                                    onDragEnd={() => setDragging(undefined)}
+                                                                    title={`${MONTHS[i]}: ${c} uygulama · ${n1(r.monthlyWL[i])} s`}
                                                                     className={`inline-block min-w-[1.5rem] rounded px-1 py-0.5 font-semibold ${periodic ? 'bg-blue-100 text-blue-800' : 'bg-slate-100 text-slate-600'} ${capByMonth[i] && data.monthly[i].util > Number(sys.E4) ? 'ring-1 ring-red-400' : ''}`}>{c}</span>}
                                                             </td>
                                                         ))}
                                                         <td className="px-2 py-1.5 text-right tabular-nums"><b>{r.annual}</b><div className="text-slate-500">{n0(r.workload)} s</div></td>
-                                                        <td className="px-2 py-1.5">{editable && periodic && r.inScope && <Button size="xs" variant="outline" onClick={() => openMove(r)}>Taşı</Button>}</td>
+                                                        <td className="px-2 py-1.5">{editable && r.inScope && (
+                                                            <div className="flex gap-1">
+                                                                {periodic && <Button size="xs" variant="outline" onClick={() => openMove(r)}>Taşı</Button>}
+                                                                <Button size="xs" variant="outline" onClick={() => openAssignments(r, r.months[0] ?? 1)}>Ay ataması</Button>
+                                                                {year <= new Date().getFullYear() && <Button size="xs" variant="outline"
+                                                                    onClick={() => setRetrospective({ row: r, reason: r.retrospectiveReason ?? '' })}>
+                                                                    Geçmiş dönem isteği
+                                                                </Button>}
+                                                            </div>
+                                                        )}</td>
                                                     </tr>
                                                 );
                                             })}
@@ -195,6 +329,53 @@ export default function CalendarPage() {
                 )}
             </PlanningGate>
 
+            {retrospective && (
+                <Modal open onClose={() => { if (!saving) setRetrospective(undefined); }}
+                    title={`${retrospective.row.code} · Geçmiş dönem isteği`}
+                    description="Geçmiş döneme ait testler planı başka bir yetkili onayladıktan sonra oluşturulabilir."
+                    footer={<div className="flex justify-end gap-2">
+                        {retrospective.row.retrospectiveReason && <Button variant="outline" disabled={saving} onClick={() => saveRetrospective(null)}>İsteği kaldır</Button>}
+                        <Button loading={saving} disabled={retrospective.reason.trim().length < 10} onClick={() => saveRetrospective(retrospective.reason.trim())}>Taslağa kaydet</Button>
+                    </div>}>
+                    <label className="block text-sm">Gerekçe
+                        <textarea className="mt-1 block w-full rounded border border-slate-300 p-2" rows={3} maxLength={1000}
+                            value={retrospective.reason} onChange={event => setRetrospective({ ...retrospective, reason: event.target.value })} />
+                    </label>
+                </Modal>
+            )}
+
+            {assignmentRow && data && (
+                <Modal open onClose={() => { if (!saving) setAssignmentRow(undefined); }}
+                    title={`${assignmentRow.code} · Aya özel kontrolcüler`}
+                    footer={<div className="flex flex-wrap justify-end gap-2">
+                        <Button variant="outline" onClick={() => setAssignmentRow(undefined)} disabled={saving}>Vazgeç</Button>
+                        <Button variant="outline" onClick={() => saveAssignment(true)} disabled={saving || !assignmentRow.monthAssignments?.some(row => row.month === assignment.month)}>Yıl atamasına dön</Button>
+                        <Button onClick={() => saveAssignment(false)} loading={saving}
+                            disabled={!assignment.assigneeId || !assignment.secondControllerId || assignment.assigneeId === assignment.secondControllerId}>
+                            Taslağa kaydet
+                        </Button>
+                    </div>}>
+                    <div className="space-y-3">
+                        <label className="block text-sm">Ay
+                            <select className="mt-1 block w-full rounded border border-slate-300 p-2" value={assignment.month}
+                                onChange={event => openAssignments(assignmentRow, Number(event.target.value))}>
+                                {MONTHS.map((label, index) => <option key={label} value={index + 1}>{label}</option>)}
+                            </select>
+                        </label>
+                        {(['assigneeId', 'secondControllerId'] as const).map((key, index) => (
+                            <label key={key} className="block text-sm">{index + 1}. kontrolcü
+                                <select className="mt-1 block w-full rounded border border-slate-300 p-2" value={assignment[key]}
+                                    onChange={event => setAssignment(previous => ({ ...previous, [key]: event.target.value }))}>
+                                    <option value="">Kontrolcü seçin</option>
+                                    {data.staff.filter(person => person.isActive).map(person =>
+                                        <option key={person.userId} value={person.userId}>{person.name}</option>)}
+                                </select>
+                            </label>
+                        ))}
+                    </div>
+                </Modal>
+            )}
+
             {move && data && (
                 <Modal open onClose={() => setMove(null)} title={`${move.code} — uygulama aylarını değiştir`} description={`${move.freqName} · ${year} planı (taslak)`}
                     footer={<div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setMove(null)}>Vazgeç</Button><Button onClick={saveMove} loading={saving} disabled={newRef == null}>Taslağa kaydet</Button></div>}>
@@ -210,9 +391,11 @@ export default function CalendarPage() {
                             <div className="rounded-lg bg-slate-50 px-3 py-2">
                                 <div className="mb-1 font-medium text-slate-700">Etki (ay bazında kapasite kullanımı)</div>
                                 <div className="grid grid-cols-6 gap-1 text-xs">
-                                    {computeMonthGroup(move.frequency, newRef).map((m) => {
-                                        const delta = move.months.includes(m) ? 0 : move.unitTotal;
-                                        const u = data.monthly[m - 1].cap ? (data.monthly[m - 1].wl + delta) / data.monthly[m - 1].cap : 0;
+                                    {data.monthly.map((monthData, index) => {
+                                        const m = index + 1;
+                                        const after = projected.includes(m) ? move.unitTotal : 0;
+                                        const delta = after - move.monthlyWL[index];
+                                        const u = monthData.cap ? (monthData.wl + delta) / monthData.cap : 0;
                                         return <span key={m} className={`rounded px-1.5 py-1 text-center ${toneClass[utilTone(u, sys)]}`}>{MSHORT[m - 1]} {pct(u, 0)}</span>;
                                     })}
                                 </div>

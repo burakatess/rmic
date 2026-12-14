@@ -20,7 +20,7 @@ describe('E2E — kontrol silme (yönetici onaylı)', () => {
     const as = (who: string) => ({ Authorization: `Bearer ${tok[who]}` });
     let n = 0;
     const newControl = async (who = 'auditor') => (await http().post('/controls').set(as(who)).send({
-        controlId: `BTK.${8800 + ++n}`, name: `Silme testi kontrolü ${n}`, description: 'Tanım', frequency: 'QUARTERLY',
+        controlId: `BTK-${8800 + ++n}`, name: `Silme testi kontrolü ${n}`, description: 'Tanım', frequency: 'QUARTERLY',
     }).expect(201)).body as { id: string; controlId: string };
     const requestDel = (who: string, cid: string, reason = 'Yanlışlıkla oluşturuldu') =>
         http().post('/deletion-requests').set(as(who)).send({ entityType: 'CONTROL', entityId: cid, reason });

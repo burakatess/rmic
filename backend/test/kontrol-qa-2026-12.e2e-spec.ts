@@ -42,15 +42,15 @@ describe('E2E — Kontrol Yönetimi QA düzeltmeleri ve kararları (2026-12)', (
     });
 
     it('kontrol kodu biçimi backend\'de denetlenir: oluşturma ve kod değişikliği; eski biçimli kayıt kodu değişmedikçe düzenlenebilir', async () => {
-        for (const bad of ['XYZ-1', 'BTK.12', 'btk.0001', 'BTK-0001']) {
+        for (const bad of ['XYZ-1', 'BTK-12', 'btk-0001', 'BTK.0001', '2026-BTK-0001']) {
             const r = await http().post('/controls').set(as('mgr')).send({ controlId: bad, description: 'QA kod biçimi', frequency: 'MONTHLY' }).expect(400);
-            expect(JSON.stringify(r.body)).toContain('BTK.0001 biçiminde');
+            expect(JSON.stringify(r.body)).toContain('BTK-0001 biçiminde');
         }
-        const ok = (await http().post('/controls').set(as('mgr')).send({ controlId: 'BTK.7701', description: 'QA biçimli kod', frequency: 'MONTHLY' }).expect(201)).body;
+        const ok = (await http().post('/controls').set(as('mgr')).send({ controlId: 'BTK-7701', description: 'QA biçimli kod', frequency: 'MONTHLY' }).expect(201)).body;
         await http().put(`/controls/${ok.id}`).set(as('mgr')).send({ controlId: 'XYZ-2' }).expect(400);
-        const other = (await http().post('/controls').set(as('mgr')).send({ controlId: 'BTK.7702', description: 'QA ikinci', frequency: 'MONTHLY' }).expect(201)).body;
-        await http().put(`/controls/${ok.id}`).set(as('mgr')).send({ controlId: 'BTK.7702' }).expect(409);
-        await http().put(`/controls/${ok.id}`).set(as('mgr')).send({ controlId: 'BTK.7703' }).expect(200);
+        const other = (await http().post('/controls').set(as('mgr')).send({ controlId: 'BTK-7702', description: 'QA ikinci', frequency: 'MONTHLY' }).expect(201)).body;
+        await http().put(`/controls/${ok.id}`).set(as('mgr')).send({ controlId: 'BTK-7702' }).expect(400);
+        await http().put(`/controls/${ok.id}`).set(as('mgr')).send({ controlId: 'BTK-7703' }).expect(400);
         // Eski biçimli kayıt (ör. K-2026-0010): kodu değişmedikçe diğer alanları düzenlenebilir.
         await prisma.control.update({ where: { id: other.id }, data: { controlId: 'K-2026-0010' } });
         await http().put(`/controls/${other.id}`).set(as('mgr')).send({ controlId: 'K-2026-0010', description: 'Eski kodlu kontrol güncellendi' }).expect(200);
@@ -68,7 +68,7 @@ describe('E2E — Kontrol Yönetimi QA düzeltmeleri ve kararları (2026-12)', (
 
     it('iç kontrol rolündeki kişi direktörlük üyeliği olmadan kontrolcü seçilir ve atandığı testi görür; izinsiz rol seçilemez', async () => {
         const dir = await prisma.directorate.create({ data: { name: 'QA Başka Direktörlük', code: 'QA-DIR' } });
-        const c = (await http().post('/controls').set(as('mgr')).send({ controlId: 'BTK.7710', description: 'QA başka birim kontrolü', frequency: 'ANNUAL', directorateId: dir.id }).expect(201)).body;
+        const c = (await http().post('/controls').set(as('mgr')).send({ controlId: 'BTK-7710', description: 'QA başka birim kontrolü', frequency: 'ANNUAL', directorateId: dir.id }).expect(201)).body;
         const year = 2034;
         const assignees = (await http().get(`/controls/annual-plan/${year}/eligible-controllers?role=assignee&controlId=${c.id}`).set(as('mgr')).expect(200)).body.data.map((u: any) => u.id);
         expect(assignees).toEqual(expect.arrayContaining([id.tester]));

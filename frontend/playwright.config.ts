@@ -29,7 +29,7 @@ export default defineConfig({
             timeout: 120_000,
         },
         {
-            command: 'NEXT_DIST_DIR=.next-playwright NEXT_PUBLIC_API_URL=http://127.0.0.1:3099/api npm run dev -- --hostname 127.0.0.1 --port 3100',
+            command: `NEXT_DIST_DIR=.next-playwright NEXT_PUBLIC_API_URL=http://127.0.0.1:3099/api npm run dev -- --hostname 127.0.0.1 --port 3100${process.env.PW_WEBPACK === '1' ? ' --webpack' : ''}`,
             cwd: '.',
             url: 'http://127.0.0.1:3100/login',
             reuseExistingServer: false,

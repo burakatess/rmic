@@ -6,9 +6,17 @@ export interface ParamGroupMeta { code: string; name: string; category: string; 
 
 export interface AutomationCalc { rate: number; open: number; after: number; saving: number; gross: number; dev: number; maint: number; net1: number; next: number; scores: Record<string, number>; score: number; priority: string; quadrant: string; gainBand: string; inC: boolean; scenarioSaving: number }
 
+export interface MonthAssignment {
+    month: number;
+    assigneeId: string;
+    secondControllerId: string;
+}
+
 export interface PlanRow {
     controlId: string; code: string; name: string; controlCode: string; description?: string; status: 'ACTIVE' | 'PASSIVE'; eligible: boolean;
     inScope: boolean; active: boolean; hasScope: boolean; scopeId: string | null; scopeCode: string | null; removedScope: boolean; inDraft: boolean;
+    occurrences?: { id: string; slot: number; periodKey: string; plannedDate: string }[];
+    retrospectiveReason?: string | null;
     pendingAction: 'ADD' | 'REMOVE' | 'MODIFY' | 'NONE'; versionBehind: boolean; version: number; referenceMonth: number | null;
     frequency: string; freqName: string; months: number[]; counts: number[]; annual: number;
     unit: { hz: number; uyg: number; deg: number; ik: number }; src: { hz: string; uyg: string; deg: string; ik: string };
@@ -18,6 +26,7 @@ export interface PlanRow {
     nature: string | null; methodCode: string | null; priorityCode: string | null; technicalDepth: number | null; automation: string | null;
     automationPotential: string | null; automationType: string | null; optimizationGroupId: string | null;
     assigneeId: string | null; secondControllerId: string | null; validFrom: string | null; validTo: string | null; riskIds: string[]; regulationArticleIds: string[]; hasMehaz: boolean;
+    monthAssignments?: MonthAssignment[];
     plannedStartDate: string | null; plannedEndDate: string | null; planningNote: string | null; yearOverrides: Record<string, unknown>;
 }
 
@@ -62,7 +71,7 @@ export interface PlanningAnalysis {
     lookups: {
         directorates: { id: string; name: string; code: string | null; gmyId: string | null; isActive: boolean }[];
         gmys: { id: string; name: string; code: string | null; isActive: boolean }[];
-        orgUnits: { id: string; name: string; code: string | null; directorateId: string; isActive: boolean }[];
+        orgUnits: { id: string; name: string; code: string | null; directorateId: string; isActive: boolean; unitKind?: 'UNIT' | 'SERVICE' | 'TEAM'; parentUnitId?: string | null }[];
         risks: { id: string; riskId: string; name: string; status: string; directorateId: string | null; dogalRiskSeviyesi: string | null }[];
         users: Record<string, { name: string; isActive: boolean; email?: string }>;
         params: Record<string, { code: string; name: string; parentCode?: string | null; isActive?: boolean; value?: any }[]>;

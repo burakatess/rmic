@@ -3,13 +3,52 @@ import api from './api';
 import type { PlanningTemplateReference } from './planning-excel';
 import type { FieldMeta, Holiday, PlanningAnalysis, PlanningParam, PlanningYearRow, TeamMember } from '@/types/planning';
 
+export type YearTransferGroup = 'INVENTORY' | 'PARAMETERS' | 'TEAM' | 'RISKS' | 'REGULATIONS' | 'ORGANIZATION' | 'CALENDAR' | 'ASSIGNMENTS';
+export interface YearTransfer {
+    sourceYear: number;
+    targetYear: number;
+    groups: YearTransferGroup[];
+    preview: boolean;
+}
+export interface YearTransferResult {
+    inventory: number;
+    existingInventory: number;
+    parameters: number;
+    team: number;
+    draftRows: number;
+    organization: number;
+    mappings: number;
+    preview: boolean;
+}
+
 const P = '/controls/planning';
 type Body = Record<string, unknown>;
 
+export interface AnnualOrganizationEntry { id: string; name: string; code: string | null; isActive: boolean }
+export interface AnnualOrganization {
+    gmys: AnnualOrganizationEntry[];
+    directorates: (AnnualOrganizationEntry & { gmyId: string | null })[];
+    orgUnits: (AnnualOrganizationEntry & { directorateId: string; unitKind?: 'UNIT' | 'SERVICE' | 'TEAM'; parentUnitId?: string | null })[];
+}
+export interface AnnualOrganizationEdit {
+    kind: 'GMY' | 'DIRECTORATE' | 'UNIT';
+    id: string;
+    name: string;
+    parentId?: string | null;
+    unitKind?: 'UNIT' | 'SERVICE' | 'TEAM';
+    parentUnitId?: string | null;
+    isActive: boolean;
+}
+
 export const planningApi = {
+    yearOrganization: (year: number, includeCatalog = false) => api.request<AnnualOrganization>(`${P}/years/${year}/organization${includeCatalog ? "?catalog=true" : ""}`),
+    updateYearOrganization: (year: number, body: AnnualOrganizationEdit) =>
+        api.request<AnnualOrganization>(`${P}/years/${year}/organization`, { method: 'PUT', body }),
     analysis: (year: number, mode: 'plan' | 'actual' | 'approved' = 'plan') => api.request<PlanningAnalysis>(`${P}/${year}/analysis?mode=${mode}`),
     compare: (years: number[]) => api.request<any>(`${P}/compare?years=${years.join(',')}`),
     years: () => api.request<PlanningYearRow[]>(`${P}/years`),
+    transferYear: (body: YearTransfer) => api.request<YearTransferResult>(`${P}/years/transfer`, { method: 'POST', body }),
+    transferHistory: (year: number) => api.request<{ id: string; createdAt: string; newValue: YearTransferResult & { sourceYear: number } }[]>(`${P}/years/${year}/transfers`),
     createYear: (body: { year: number; copyFromYear?: number; copyTeam?: boolean; note?: string }) => api.request<any>(`${P}/years`, { method: 'POST', body }),
     setYearStatus: (year: number, status: 'ACTIVE' | 'ARCHIVED', note?: string) => api.request<any>(`${P}/years/${year}`, { method: 'PATCH', body: { status, note } }),
     params: (year: number) => api.request<{ sourceYear: number | null; inherited: boolean; params: PlanningParam[]; lock: { locked: boolean; planStatus: string | null; yearStatus: string | null } }>(`${P}/years/${year}/params`),
@@ -38,7 +77,7 @@ export const planningApi = {
     importRows: (body: Body) => api.request<any>(`${P}/import`, { method: 'POST', body }),
     importJobs: () => api.request<any[]>(`${P}/import/jobs`),
     importJob: (id: string) => api.request<any>(`${P}/import/jobs/${id}`),
-    inventoryExport: () => api.request<any[]>(`${P}/export/inventory`),
+    inventoryExport: (year?: number) => api.request<any[]>(`${P}/export/inventory${year ? `?year=${year}` : ''}`),
     templateReference: (year: number) => api.request<PlanningTemplateReference>(`${P}/${year}/template-reference`),
     dictionary: () => api.request<{ templateVersion: string; fields: FieldMeta[]; linkColumns: string[]; paramGroups: any[]; planStatuses: Record<string, string>; frequencies: Record<string, string> }>(`/controls/planning-guide/dictionary`),
     // Yıllık Plan (mevcut taslak motoru) — planlama ekranlarından yazma

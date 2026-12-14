@@ -11,7 +11,7 @@ import type { FieldMeta } from '@/types/planning';
 /** Rehber metinleri uygulamanın gerçek çalışma mantığını anlatır (backend: controls/planning, annual-plan, control-scope). */
 const GUIDE: { id: string; title: string; body: React.ReactNode }[] = [
     { id: 'envanter', title: 'Kontrol envanteri nasıl oluşturulur, yeni kontrol nasıl eklenir?', body: <>
-        <p>Kontrol Envanteri, kontrolün <b>kalıcı kimliğini</b> (BTK.XXXX) ve genel tanımını tutar; yıllardan bağımsızdır. “Yeni Kontrol” formunda tanım, direktörlük/birim, sınıflandırma (kategori, alt kategori, tür, nitelik, yöntem), varsayılan periyot ve planlama varsayılanları (teknik derinlik, süreler, ikinci kontrolcü ihtiyacı, geçerlilik tarihleri) girilir.</p>
+        <p>Kontrolün <b>ana kimliği</b> (BTK-XXXX) yıllar arasında korunur. Kontrol Envanteri, seçili yılın tanımını ve özelliklerini gösterir. “Yeni Kontrol” formunda tanım, direktörlük/birim, sınıflandırma (kategori, alt kategori, tür, nitelik, yöntem), varsayılan periyot ve planlama varsayılanları (teknik derinlik, süreler, ikinci kontrolcü ihtiyacı, geçerlilik tarihleri) girilir.</p>
         <p>Toplu ekleme için Import ve Export Merkezi’nden şablon indirilir, “EKLE” satırları doldurulur. Sınıflandırma alanlarında yalnız Parametre Yönetimi’ndeki değerler kabul edilir.</p>
         <p>Her değişiklik kontrolün yeni <b>sürümünü</b> oluşturur (Kontrol detayı › Sürüm geçmişi). Planı uygulanmış yıllar kendi donmuş sürümünü kullanır; “Yeni sürüm var” göstergesiyle açıkça güncellenir. Kontrol silinmez; pasife alınır (isteğe bağlı geçerlilik bitiş tarihiyle), geçmişi korunur.</p></> },
     { id: 'plan', title: 'Yıllık plan nasıl hazırlanır?', body: <>

@@ -218,7 +218,7 @@ export async function downloadTemplate(kind: 'CONTROL_INVENTORY' | 'ANNUAL_PLAN'
     addAoaSheet(wb, SHEETS.params, safeRows(p), { widths: [26, 30, 60, 26], autoFilter: true });
     const sample = kind === 'CONTROL_INVENTORY'
         ? { 'İşlem Türü': 'EKLE', 'Kontrol Tanımı': 'Yedekleme işleri günlük olarak izlenmektedir.', 'GMY': ref.directorates[0]?.gmy ?? '', 'Direktörlük': ref.directorates[0]?.name ?? '', 'Kontrol Alanı': ref.params.find((x: any) => x.group === 'ALAN')?.name ?? '', 'Kontrol Türü': ref.params.find((x: any) => x.group === 'TUR')?.name ?? '', 'Kontrol Sıklığı': '3 Aylık', 'Teknik Derinlik': '2', 'Planlanan Aylar': '3,6,9,12', 'Kontrol Niteliği': 'Tespit edici' }
-        : { 'İşlem Türü': 'GÜNCELLE', 'Kontrol Kodu': 'BTK.0001', 'Kontrol Sıklığı': 'Aylık', 'Birinci Kontrolcü': ref.team[0]?.email ?? '', 'İkinci Kontrolcü': ref.team[1]?.email ?? '' };
+        : { 'İşlem Türü': 'GÜNCELLE', 'Kontrol Kodu': `${ref.year}-BTK-0001`, 'Kontrol Sıklığı': 'Aylık', 'Birinci Kontrolcü': ref.team[0]?.email ?? '', 'İkinci Kontrolcü': ref.team[1]?.email ?? '' };
     addAoaSheet(wb, SHEETS.sample, safeRows([cols, cols.map((c) => (sample as any)[c] ?? '')]), { widths: cols.map(() => 18) });
     if (kind === 'CONTROL_INVENTORY') {
         addAoaSheet(wb, SHEETS.links, safeRows([
@@ -282,3 +282,15 @@ export async function downloadDictionary(fields: FieldMeta[], groups: any[]) {
 }
 
 function round(v: number, d = 2) { const p = 10 ** d; return Math.round((v + Number.EPSILON) * p) / p; }
+
+export async function downloadOperationalTests(
+    rows: { testNo: string; control: { name: string }; plannedDate: string; status: string; year?: number | null }[],
+    year: number | 'all',
+) {
+    const workbook = await newWorkbook();
+    addAoaSheet(workbook, 'Kontrol Testleri', safeRows([
+        ['Test Kodu', 'Kontrol Adı', 'Yıl', 'Planlanan Tarih', 'Durum'],
+        ...rows.map(row => [row.testNo, row.control.name, row.year ?? '', row.plannedDate.slice(0, 10), row.status]),
+    ]), { autoFilter: true, widths: [24, 55, 10, 18, 24] });
+    await downloadWorkbook(workbook, `Kontrol_Testleri_${year === 'all' ? 'Tum_Yillar' : year}.xlsx`);
+}

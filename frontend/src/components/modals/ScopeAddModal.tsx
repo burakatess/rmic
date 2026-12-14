@@ -10,18 +10,19 @@ interface ScopeAddModalProps {
     open: boolean;
     onClose: () => void;
     controlIds: string[];
+    initialYear?: number;
     onSuccess: (year: number) => void;
 }
 
-export default function ScopeAddModal({ open, onClose, controlIds, onSuccess }: ScopeAddModalProps) {
+export default function ScopeAddModal({ open, onClose, controlIds, initialYear, onSuccess }: ScopeAddModalProps) {
     const { success, error } = useToast();
     const [year, setYear] = useState<number | ''>('');
     const [saving, setSaving] = useState(false);
     const savingRef = useRef(false);
 
     useEffect(() => {
-        if (open) setYear(readPlanningYear(null));
-    }, [open]);
+        if (open) setYear(initialYear ?? readPlanningYear(null));
+    }, [open, initialYear]);
 
     const validYear = typeof year === 'number' && Number.isInteger(year) && year >= 2000 && year <= 2100;
 
@@ -35,7 +36,7 @@ export default function ScopeAddModal({ open, onClose, controlIds, onSuccess }: 
                 expectedRevision: workspace.draftRevision,
                 items: controlIds.map(controlId => ({ controlId, inScope: true })),
             }, { scope: workspace.scope.applied });
-            success('Plan taslağı kaydedildi', `${year} yılı için takvimi ve kontrolcü atamalarını Yıllık BT İç Kontrol Planı ekranında tamamlayın.`);
+            success('Plan taslağı kaydedildi', `${year} yılı için takvimi ve kontrolcü atamalarını tamamlayın.`);
             onClose();
             onSuccess(year);
         } catch (err) {
@@ -51,7 +52,7 @@ export default function ScopeAddModal({ open, onClose, controlIds, onSuccess }: 
             description={`${controlIds.length} kontrol seçildi. Test görevleri onaylı plan uygulandığında oluşturulur.`}
             footer={<div className="flex justify-end gap-2">
                 <Button variant="outline" onClick={onClose} disabled={saving}>Vazgeç</Button>
-                <Button onClick={save} loading={saving} disabled={!validYear || !controlIds.length}>Taslağa al ve planı aç</Button>
+                <Button onClick={save} loading={saving} disabled={!validYear || !controlIds.length}>Taslağa al ve takvimi aç</Button>
             </div>}>
             <label className="flex items-center gap-3 text-sm font-medium text-slate-700">
                 Plan yılı

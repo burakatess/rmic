@@ -1,6 +1,6 @@
 -- RecordCounter yeniden hizalama — veri aktarımı / dış kaynaktan kayıt yükleme SONRASI.
 --
--- Neden: iş kimlikleri (B-YYYY-NNNN, A-…-NN, T-…-NN, BTK.NNNN, YYYY.BTK.NNNN.TN) RecordCounter
+-- Neden: iş kimlikleri (B-YYYY-NNNN, A-…-NN, T-…-NN, BTK-NNNN, YYYY-BTK-NNNN-TN; eski noktalı biçim de tanınır) RecordCounter
 -- sayacından üretilir. Sayaçlar yalnız ilgili migration anında mevcut kayıtlardan tohumlandı;
 -- sonradan doğrudan INSERT ile gelen kayıtlar sayacı ilerletmez ve uygulama ilk yeni kayıtta
 -- "Unique constraint failed (findingId)" ile 500 verir.
@@ -21,11 +21,11 @@ WITH src AS (
     SELECT 'followup:' || "actionId", MAX((regexp_match("followUpId", '-(\d{2,})$'))[1]::int)
     FROM "FindingFollowUp" WHERE "actionId" IS NOT NULL AND "followUpId" ~ '^T-\d{4}-\d{4,}-\d{2,}-\d{2,}$' GROUP BY "actionId"
   UNION ALL
-    SELECT 'control-code', MAX((regexp_match("controlId", '^BTK\.(\d{4,})$'))[1]::int)
-    FROM "Control" WHERE "controlId" ~ '^BTK\.\d{4,}$'
+    SELECT 'control-code', MAX((regexp_match("controlId", '^BTK[.-](\d{4,})$'))[1]::int)
+    FROM "Control" WHERE "controlId" ~ '^BTK[.-]\d{4,}$'
   UNION ALL
     SELECT 'test-code:' || "controlId" || ':' || (m)[1], MAX(((m)[2])::int)
-    FROM (SELECT "controlId", regexp_match("testNo", '^(\d{4})\.BTK\.\d{4,}\.T(\d+)$') AS m FROM "ControlTest") x
+    FROM (SELECT "controlId", regexp_match("testNo", '^(\d{4})[.-]BTK[.-]\d{4,}[.-]T(\d+)$') AS m FROM "ControlTest") x
     WHERE m IS NOT NULL GROUP BY "controlId", (m)[1]
 )
 INSERT INTO "RecordCounter" ("scope", "value", "updatedAt")

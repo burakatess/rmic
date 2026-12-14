@@ -1,24 +1,22 @@
 import { nextCounterValue } from '../../common/util/sequential-id';
+import { computePeriodCode } from './period-code.util';
 
-/**
- * Yeni test kodu — YYYY.BTK.XXXX.TN (nokta ayıracı, tire YOK). Sayaç `RecordCounter`'da
- * `test-code:{controlId}:{year}` scope'uyla tutulur: her (kontrol, yıl)
- * çifti için bağımsız, her yeni yılda doğal olarak T1'den başlar (yeni
- * scope satırı), iptal edilen numara asla tekrar kullanılmaz (sayaç yalnızca
- * artar), AD_HOC testler de aynı sayaçtan çeker (aynı controlId+year).
- *
- * `nextCounterValue` tek deyimlik atomik UPDATE...RETURNING kullanır, bu
- * yüzden bir transaction içinde ardışık çağrılar (örn. 12 aylık task'ı tek
- * seferde üretirken) her biri gerçek, taahhüt-beklemeyen bir artış görür —
- * eski `findFirst(orderBy desc)+1` deseninin (aynı transaction içindeki
- * commit-edilmemiş satırları görememe) yarattığı çakışma riski burada yok.
- */
+/** Manuel ve planlanmış testler kontrol ve yıl bazında aynı sayacı kullanır. */
 export async function nextTestCode(
     db: Parameters<typeof nextCounterValue>[0],
     controlId: string,
     controlCode: string,
     year: number,
 ): Promise<string> {
-    const n = await nextCounterValue(db, `test-code:${controlId}:${year}`);
-    return `${year}.${controlCode}.T${n}`;
+    return (await nextTestIdentity(db, controlId, controlCode, year)).testNo;
+}
+
+export async function nextTestIdentity(
+    db: Parameters<typeof nextCounterValue>[0],
+    controlId: string,
+    controlCode: string,
+    year: number,
+) {
+    const testSequence = await nextCounterValue(db, `test-code:${controlId}:${year}`);
+    return { testSequence, testNo: `${computePeriodCode(controlCode, year)}-T${testSequence}` };
 }

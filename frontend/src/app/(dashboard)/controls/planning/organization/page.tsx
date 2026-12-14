@@ -4,15 +4,31 @@ import { useMemo, useState } from 'react';
 import { KpiCard, KpiGrid } from '@/components/ui';
 import { usePlanning } from '@/components/controls/planning/PlanningContext';
 import { Card, PlanningGate, PlanningHeader, SimpleTable } from '@/components/controls/planning/PlanningChrome';
+import { AnnualOrganizationManagement } from '@/components/controls/planning/AnnualOrganizationManagement';
 import { OrganizationManagement } from '@/components/controls/planning/OrganizationManagement';
+import type { AnnualOrganization } from '@/lib/planning-api';
 import { n0, n1, pct } from '@/components/controls/planning/planning-format';
+
+function displayUnits(units: AnnualOrganization['orgUnits']) {
+    const byParent = new Map<string | null, AnnualOrganization['orgUnits']>();
+    const ids = new Set(units.map(unit => unit.id));
+    for (const unit of units) {
+        const parent = unit.parentUnitId && ids.has(unit.parentUnitId) ? unit.parentUnitId : null;
+        const group = byParent.get(parent) ?? [];
+        group.push(unit);
+        byParent.set(parent, group);
+    }
+    const render = (parent: string | null, depth: number): { unit: AnnualOrganization['orgUnits'][number]; depth: number }[] =>
+        (byParent.get(parent) ?? []).flatMap(unit => [{ unit, depth }, ...render(unit.id, depth + 1)]);
+    return render(null, 0);
+}
 
 /**
  * Organizasyonel Kapsam — mevcut GMY › Direktörlük › Birim hiyerarşisi. Uygulanmış yıllarda kontrolün o yılki
  * organizasyon değeri (kapsam snapshot'ı) kullanılır; sonradan yapılan organizasyon değişiklikleri geçmişi bozmaz.
  */
 export default function OrganizationPage() {
-    const { data, year, names, reload } = usePlanning();
+    const { data, year, years, names, reload } = usePlanning();
     const [open, setOpen] = useState<string | null>(null);
 
     const tree = useMemo(() => {
@@ -39,7 +55,12 @@ export default function OrganizationPage() {
     return (
         <>
             <PlanningHeader title="Organizasyonel Kapsam" description="GMY, direktörlük ve birim bazında kontrol sayısı, tekrar, iş yükü ve kontrol sahipleri" />
-            <OrganizationManagement onSaved={reload} />
+            {data && <AnnualOrganizationManagement key={year} year={year} data={data.lookups}
+                locked={years.find(item => item.year === year)?.locked ?? false} onSaved={reload} />}
+            <details className="mb-4 rounded-xl border border-slate-200 bg-white p-3">
+                <summary className="cursor-pointer text-sm font-semibold">Kurum organizasyon kataloğu</summary>
+                <OrganizationManagement onSaved={reload} />
+            </details>
             <PlanningGate>
                 {data && tree && (
                     <div className="space-y-5">
@@ -57,9 +78,9 @@ export default function OrganizationPage() {
                                         [<button key="d" type="button" onClick={() => setOpen(open === d.id ? null : d.id)} className="pl-4 text-left text-blue-700 hover:underline">{open === d.id ? '▾' : '▸'} {d.name}{!d.isActive && ' (pasif)'}</button>,
                                             n0(s.inventory), n0(s.count), n0(s.exec), n1(s.wl), pct(tree.T.workload ? s.wl / tree.T.workload : 0),
                                             <span key="o" className="text-xs">{s.owners.map((o) => names.staffName(o)).join(', ') || '—'}</span>],
-                                        ...units.map((u) => {
+                                        ...displayUnits(units).map(({ unit: u, depth }) => {
                                             const ur = s.rows.filter((r) => r.orgUnitId === u.id);
-                                            return [<span key="u" className="pl-10 text-slate-600">↳ {u.name}</span>, '', n0(ur.length), n0(ur.reduce((a, r) => a + r.annual, 0)), n1(ur.reduce((a, r) => a + r.workload, 0)), '', ''];
+                                            return [<span key="u" className="text-slate-600" style={{ paddingLeft: `${2.5 + depth}rem` }}>↳ {u.name}{u.unitKind === 'SERVICE' ? ' (Servis)' : u.unitKind === 'TEAM' ? ' (Ekip)' : ''}</span>, '', n0(ur.length), n0(ur.reduce((a, r) => a + r.annual, 0)), n1(ur.reduce((a, r) => a + r.workload, 0)), '', ''];
                                         }),
                                         ...(open === d.id ? s.rows.map((r) => [<span key={r.controlId} className="pl-10 text-xs text-slate-600">{r.code} — {r.name.slice(0, 80)}</span>, '', '', n0(r.annual), n1(r.workload), '', <span key="a" className="text-xs">{names.staffName(r.assigneeId)}</span>]) : []),
                                     ]),

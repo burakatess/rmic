@@ -110,6 +110,7 @@ const navigation: NavItem[] = [
             ] },
             { label: 'Veri Yönetimi', links: [
                 { label: 'Import ve Export Merkezi', href: '/controls/planning/import-export', permission: 'control:*' },
+                { label: 'Plan Ayarları', href: '/controls/planning/plan-settings', permission: 'control:*' },
                 { label: 'Parametre Yönetimi', href: '/controls/planning/parameters', permission: 'control:*' },
                 { label: 'Kullanım Rehberi ve Veri Sözlüğü', href: '/controls/planning-guide' },
             ] },

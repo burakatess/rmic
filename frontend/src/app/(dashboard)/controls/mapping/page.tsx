@@ -1,9 +1,26 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { Suspense, useState, useEffect, useMemo, useCallback } from 'react';
 import Link from 'next/link';
 import { frequencyText } from '@/lib/control-labels';
 import api from '@/lib/api';
+import { useSearchParams } from 'next/navigation';
+import { PermissionGate } from '@/components/auth/AuthProvider';
+import { useToast } from '@/components/ui/Toast';
+import { readPlanningYear } from '@/components/controls/planning/PlanningContext';
+
+interface Regulation {
+    id: string;
+    code: string;
+    name: string;
+}
+
+interface Article {
+    id: string;
+    articleCode: string;
+    title: string;
+    regulation?: Regulation;
+}
 
 // Types
 interface Risk {
@@ -25,6 +42,7 @@ interface Control {
     frequency: string;
     ownerUnit: string;
     linkedRisks: Risk[];
+    articles: Article[];
 }
 
 const TYPE_LABELS: Record<string, string> = {
@@ -45,6 +63,23 @@ const SEVERITY_COLORS: Record<string, string> = {
 };
 
 export default function ControlRiskMappingPage() {
+    return <Suspense><AnnualMappingRoute /></Suspense>;
+}
+
+function AnnualMappingRoute() {
+    const year = readPlanningYear(useSearchParams());
+    return <AnnualMapping year={year} key={year} />;
+}
+
+function AnnualMapping({ year }: { year: number }) {
+    const { error: showError } = useToast();
+    const [regulations, setRegulations] = useState<Regulation[]>([]);
+    const [articles, setArticles] = useState<Article[]>([]);
+    const [regulationId, setRegulationId] = useState('');
+    const [articleId, setArticleId] = useState('');
+    const [regulationControlId, setRegulationControlId] = useState('');
+    const [savingArticle, setSavingArticle] = useState(false);
+
     const [controls, setControls] = useState<Control[]>([]);
     const [risks, setRisks] = useState<Risk[]>([]);
     const [loading, setLoading] = useState(true);
@@ -54,16 +89,12 @@ export default function ControlRiskMappingPage() {
     const [hoveredRisk, setHoveredRisk] = useState<Risk | null>(null);
     const [tooltipPosition, setTooltipPosition] = useState({ x: 0, y: 0 });
 
-    useEffect(() => {
-        fetchData();
-    }, []);
-
-    const fetchData = async () => {
+    const fetchData = useCallback(async () => {
         try {
             setLoading(true);
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const [controlsData, risksData] = await Promise.all([
-                api.getControls(),
+                api.getControls({ planningYear: year }),
                 api.getRisks()
             ]) as [any[], any[]];
 
@@ -90,6 +121,7 @@ export default function ControlRiskMappingPage() {
                     scope: c.gmy || 'Genel',
                     frequency: c.frequency || 'Aylık',
                     ownerUnit: c.directorate || c.owner?.department || 'Bilinmiyor',
+                    articles: c.regulations ?? [],
                     linkedRisks: riskMappings.map((rm: any) => {
                         const risk = rm.risk || rm;
                         return {
@@ -106,11 +138,40 @@ export default function ControlRiskMappingPage() {
             }));
 
         } catch (error) {
-            console.error('Failed to fetch data:', error);
+            showError('Eşleştirmeler yüklenemedi', error instanceof Error ? error.message : undefined);
         } finally {
             setLoading(false);
         }
-    };
+    }, [year, showError]);
+
+    useEffect(() => { void fetchData(); }, [fetchData]);
+    useEffect(() => {
+        let active = true;
+        void api.getRegulations().then(rows => { if (active) setRegulations(rows.filter(row => row.isActive !== false)); })
+            .catch(error => { if (active) showError('Mevzuat listesi yüklenemedi', error.message); });
+        return () => { active = false; };
+    }, [showError]);
+    useEffect(() => {
+        let active = true;
+        setArticles([]);
+        setArticleId('');
+        if (regulationId) void api.getRegulationArticles(regulationId)
+            .then(rows => { if (active) setArticles(rows); })
+            .catch(error => { if (active) showError('Maddeler yüklenemedi', error.message); });
+        return () => { active = false; };
+    }, [regulationId, showError]);
+
+    async function changeArticle(targetId: string, linked: boolean) {
+        if (!regulationControlId || !targetId || savingArticle) return;
+        setSavingArticle(true);
+        try {
+            await api.updateAnnualControlMapping(regulationControlId, { planningYear: year, kind: 'REGULATION', targetId, linked });
+            await fetchData();
+            setArticleId('');
+        } catch (error) {
+            showError('Mevzuat eşleştirmesi kaydedilemedi', error instanceof Error ? error.message : undefined);
+        } finally { setSavingArticle(false); }
+    }
 
     // KPI calculations
     const totalControls = controls.length;
@@ -149,10 +210,10 @@ export default function ControlRiskMappingPage() {
         setSelectedControl(null);
 
         try {
-            await api.mapControlRisk(selectedControl.id, risk.id);
+            await api.updateAnnualControlMapping(selectedControl.id, { planningYear: year, kind: 'RISK', targetId: risk.id, linked: true });
         } catch (error) {
             console.error('Failed to map risk:', error);
-            alert('Risk eşleştirilirken bir hata oluştu.');
+            showError('Risk eşleştirilemedi', error instanceof Error ? error.message : undefined);
             setControls(originalControls);
         }
     };
@@ -170,7 +231,7 @@ export default function ControlRiskMappingPage() {
         }));
 
         try {
-            await api.unmapControlRisk(controlId, riskId);
+            await api.updateAnnualControlMapping(controlId, { planningYear: year, kind: 'RISK', targetId: riskId, linked: false });
         } catch (error) {
             console.error('Failed to unmap risk:', error);
             alert('Eşleşme kaldırılırken bir hata oluştu.');
@@ -325,12 +386,12 @@ export default function ControlRiskMappingPage() {
                                                             onMouseLeave={() => setHoveredRisk(null)}
                                                         >
                                                             {risk.riskId}
-                                                            <button
+                                                            <PermissionGate permission="control:*"><button aria-label={`${risk.riskId} eşleştirmesini kaldır`}
                                                                 onClick={(e) => handleUnmapRisk(control.id, risk.id, e)}
                                                                 className="ml-1 text-slate-400 hover:text-rose-600 rounded-full hover:bg-slate-200/50 p-0.5 font-black text-xs"
                                                             >
                                                                 &times;
-                                                            </button>
+                                                            </button></PermissionGate>
                                                         </span>
                                                     );
                                                 })}
@@ -344,12 +405,12 @@ export default function ControlRiskMappingPage() {
 
                                     {/* İşlem */}
                                     <td className="px-6 py-4">
-                                        <button
+                                        <PermissionGate permission="control:*"><button
                                             onClick={() => handleAddRisk(control.id)}
                                             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 transition-colors rounded-xl border border-blue-100"
                                         >
                                             ➕ {control.linkedRisks.length > 0 ? 'Risk Ekle' : 'İlişkilendir'}
-                                        </button>
+                                        </button></PermissionGate>
                                     </td>
                                 </tr>
                             ))}
@@ -398,6 +459,50 @@ export default function ControlRiskMappingPage() {
             )}
 
             {/* Add Risk Modal */}
+            <section className="rounded-xl border border-slate-200 bg-white p-5" aria-label="Yıllık mevzuat eşleştirmeleri">
+                <h2 className="mb-3 font-semibold text-slate-900">{year} mevzuat eşleştirmeleri</h2>
+                <label className="block max-w-lg text-sm">Kontrol
+                    <select value={regulationControlId} onChange={event => setRegulationControlId(event.target.value)}
+                        className="mt-1 block w-full rounded-md border border-slate-300 px-2 py-1.5">
+                        <option value="">Kontrol seçin</option>
+                        {controls.map(control => <option key={control.id} value={control.id}>{control.controlId} · {control.name}</option>)}
+                    </select>
+                </label>
+                {regulationControlId && (
+                    <div className="mt-3 space-y-3 text-sm">
+                        <ul className="space-y-1">
+                            {controls.find(control => control.id === regulationControlId)?.articles.map(article => (
+                                <li key={article.id} className="flex gap-3">
+                                    <span>{article.regulation?.code} · {article.articleCode} · {article.title}</span>
+                                    <PermissionGate permission="control:*"><button type="button" disabled={savingArticle}
+                                        className="font-medium text-rose-700" onClick={() => changeArticle(article.id, false)}>Kaldır</button></PermissionGate>
+                                </li>
+                            ))}
+                        </ul>
+                        <PermissionGate permission="control:*">
+                            <div className="flex flex-wrap items-end gap-3">
+                                <label>Mevzuat
+                                    <select className="mt-1 block rounded border border-slate-300 px-2 py-1.5" value={regulationId}
+                                        onChange={event => setRegulationId(event.target.value)}>
+                                        <option value="">Mevzuat seçin</option>
+                                        {regulations.map(item => <option key={item.id} value={item.id}>{item.code} · {item.name}</option>)}
+                                    </select>
+                                </label>
+                                <label>Madde
+                                    <select className="mt-1 block rounded border border-slate-300 px-2 py-1.5" value={articleId}
+                                        onChange={event => setArticleId(event.target.value)} disabled={!regulationId}>
+                                        <option value="">Madde seçin</option>
+                                        {articles.map(article => <option key={article.id} value={article.id}>{article.articleCode} · {article.title}</option>)}
+                                    </select>
+                                </label>
+                                <button type="button" disabled={!articleId || savingArticle} onClick={() => changeArticle(articleId, true)}
+                                    className="rounded bg-blue-700 px-3 py-1.5 text-white disabled:opacity-50">Maddeyi eşleştir</button>
+                            </div>
+                        </PermissionGate>
+                    </div>
+                )}
+            </section>
+
             {showModal && selectedControl && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
                     <div className="bg-white rounded-3xl w-full max-w-lg mx-4 shadow-2xl border border-slate-100 animate-in fade-in zoom-in-95 duration-200 overflow-hidden">
