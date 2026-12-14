@@ -1,4 +1,4 @@
-import { allowedTargets, changesToItems, generationStatus, liveKpis, missingFields, monthsPayload, movedMonths, planningStatus, saveBlockers, simulateRow, testMonths } from '@/components/controls/calendar/calendar-model';
+import { allowedTargets, changesToItems, generationStatus, liveKpis, missingFields, monthsPayload, movedMonths, planningStatus, saveBlockers, simulateRow, testForMonth, testMonths } from '@/components/controls/calendar/calendar-model';
 import type { PlanRow } from '@/types/planning';
 
 const zeros = () => new Array(12).fill(0);
@@ -104,7 +104,6 @@ describe('Takvim hesap modeli', () => {
 });
 
 describe('testForMonth', () => {
-    const { testForMonth } = require('@/components/controls/calendar/calendar-model');
     const row: any = {
         frequency: 'QUARTERLY', months: [3, 6, 9, 12], counts: [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1],
         tests: { generated: 4, started: 0, completed: 0, byMonth: { 3: { testNo: 'X-T1', status: 'BEKLIYOR' }, 6: { testNo: 'X-T2', status: 'BEKLIYOR' }, 9: { testNo: 'X-T3', status: 'BEKLIYOR' }, 12: { testNo: 'X-T4', status: 'BEKLIYOR' } } },
@@ -121,7 +120,6 @@ describe('testForMonth', () => {
 });
 
 describe('testForMonth + simulateRow', () => {
-    const { testForMonth, simulateRow } = require('@/components/controls/calendar/calendar-model');
     it('simüle edilmiş satırda da taşınan testi bulur', () => {
         const zero = new Array(12).fill(0);
         const row: any = {
@@ -134,7 +132,6 @@ describe('testForMonth + simulateRow', () => {
 });
 
 describe('testForMonth — kaydedilmiş, üretilmemiş taşıma', () => {
-    const { testForMonth } = require('@/components/controls/calendar/calendar-model');
     it('kayıtlı aylar üretilmiş testlerden farklıysa dönem sırasıyla eşler', () => {
         const row: any = {
             frequency: 'QUARTERLY', months: [2, 5, 9, 12], counts: [0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1],
