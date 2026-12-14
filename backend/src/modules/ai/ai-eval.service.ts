@@ -203,6 +203,22 @@ export class AiEvalService {
         };
     }
 
+    /**
+     * /uploads yükleme kaydını tüketir: bu kullanıcıya ait, süresi dolmamış, kullanılmamış ve dosya bilgisi eşleşmeli.
+     * Aksi halde başka birinin yüklediği dosya adı kanıt olarak bağlanabilirdi (bulgu/test ekleriyle aynı kural).
+     */
+    private async claimUpload(
+        tx: Prisma.TransactionClient, uploadId: string,
+        file: { fileName: string; originalName: string; mimeType: string; sizeBytes: number }, userId: string,
+    ) {
+        const ticket = await tx.uploadTicket.findFirst({ where: { id: uploadId, uploadedById: userId, claimedAt: null, expiresAt: { gt: new Date() } } });
+        if (!ticket || ticket.fileName !== file.fileName || ticket.originalName !== file.originalName || ticket.mimeType !== file.mimeType || ticket.sizeBytes !== file.sizeBytes) {
+            throw new BadRequestException('Yükleme kaydı geçersiz, süresi dolmuş veya bu kullanıcıya ait değil. Dosyayı yeniden yükleyin.');
+        }
+        const claim = await tx.uploadTicket.updateMany({ where: { id: ticket.id, claimedAt: null }, data: { claimedAt: new Date() } });
+        if (claim.count !== 1) throw new BadRequestException('Bu yükleme daha önce kullanılmış. Dosyayı yeniden yükleyin.');
+    }
+
     private async loadOwned(id: string, userId: string) {
         const s = await this.prisma.aiEvalSession.findUnique({ where: { id } });
         if (!s) throw new NotFoundException('Değerlendirme oturumu bulunamadı');
@@ -453,14 +469,18 @@ export class AiEvalService {
 
     async addAttachment(
         sessionId: string,
-        meta: { fileName: string; originalName: string; mimeType: string; sizeBytes: number },
+        meta: { uploadId: string; fileName: string; originalName: string; mimeType: string; sizeBytes: number },
         userId: string,
     ) {
         const s = await this.loadOwned(sessionId, userId);
         if (s.status === 'TRASHED') throw new BadRequestException('Çöp kutusundaki oturuma kanıt eklenemez.');
-        const kind = this.kindFor(meta.mimeType, meta.originalName);
-        const att = await this.prisma.aiEvalAttachment.create({
-            data: { sessionId, ...meta, kind, uploadedById: userId },
+        const { uploadId, ...file } = meta;
+        const kind = this.kindFor(file.mimeType, file.originalName);
+        const att = await this.prisma.$transaction(async (tx) => {
+            await this.claimUpload(tx, uploadId, file, userId);
+            const created = await tx.aiEvalAttachment.create({ data: { sessionId, ...file, kind, uploadedById: userId } });
+            await tx.auditLog.create({ data: { userId, action: 'FILE_UPLOADED', entityType: 'AiEvalAttachment', entityId: created.id, newValue: { sessionId, originalName: file.originalName } } });
+            return created;
         });
         await this.markInputsDirtyIfEvaluated(sessionId);
         return att;
@@ -492,19 +512,21 @@ export class AiEvalService {
     /** Yeni sürüm yükle — eskisini YERİNDE değiştirmez; pasifleştirir, meta taşınır. */
     async replaceAttachment(
         sessionId: string, attId: string,
-        meta: { fileName: string; originalName: string; mimeType: string; sizeBytes: number },
+        meta: { uploadId: string; fileName: string; originalName: string; mimeType: string; sizeBytes: number },
         userId: string,
     ) {
         await this.loadOwned(sessionId, userId);
+        const { uploadId, ...file } = meta;
         const old = await this.prisma.aiEvalAttachment.findFirst({ where: { id: attId, sessionId } });
         if (!old) throw new NotFoundException('Ek bulunamadı');
         if (!old.active) throw new BadRequestException('Yalnızca aktif sürümün yerine yeni sürüm yüklenebilir.');
 
         const next = await this.prisma.$transaction(async (tx) => {
+            await this.claimUpload(tx, uploadId, file, userId);
             const created = await tx.aiEvalAttachment.create({
                 data: {
-                    sessionId, ...meta,
-                    kind: this.kindFor(meta.mimeType, meta.originalName),
+                    sessionId, ...file,
+                    kind: this.kindFor(file.mimeType, file.originalName),
                     uploadedById: userId,
                     version: old.version + 1,
                     active: true,
@@ -516,6 +538,7 @@ export class AiEvalService {
                 where: { id: old.id },
                 data: { active: false, supersededById: created.id },
             });
+            await tx.auditLog.create({ data: { userId, action: 'FILE_UPLOADED', entityType: 'AiEvalAttachment', entityId: created.id, newValue: { sessionId, originalName: file.originalName, replaces: old.id, version: created.version } } });
             return created;
         });
         await this.markInputsDirtyIfEvaluated(sessionId);

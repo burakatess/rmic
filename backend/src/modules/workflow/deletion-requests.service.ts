@@ -146,7 +146,9 @@ export class DeletionRequestsService {
         }
         if (type === 'FINDING') {
             const f = await this.prisma.finding.findUnique({ where: { id } });
-            if (!f || f.deletedAt || f.workflowStatus === 'IPTAL') throw new NotFoundException('Bulgu bulunamadı');
+            if (!f) throw new NotFoundException('Bulgu bulunamadı');
+            if (f.deletedAt) throw new ConflictException('Bu bulgu zaten silindi (silme talebi onaylandı); yeniden silme talebi açılamaz.');
+            if (f.workflowStatus === 'IPTAL') throw new ConflictException('İptal edilmiş bulgu için silme talebi açılamaz.');
             return { kind: type, row: f as any, code: f.findingId, title: f.summary || f.description.slice(0, 120) };
         }
         if (type === 'ACTION') {

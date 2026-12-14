@@ -147,6 +147,18 @@ describe('E2E — bulgu yaşam döngüsü, aksiyon onayı ve yönetici onaylı s
         expect((await prisma.findingFollowUp.findUniqueOrThrow({ where: { id: fu.id } })).status).toBe('IPTAL');
         expect((await state('maker', 'FINDING', fId)).history[0]).toMatchObject({ action: 'CANCEL', toLabel: 'İptal' });
         expect(await prisma.auditLog.count({ where: { entityId: fId, action: { in: ['DELETE_REQUEST', 'DELETE_APPROVE'] } } })).toBe(2);
+
+        // Onaylanan silme "bekliyor" görünmez: detay "silindi" bilgisini taşır, akış adımı açılmaz, envanterden düşer,
+        // yeniden silme talebi anlaşılır bir mesajla reddedilir (önceden "Bulgu bulunamadı").
+        const after = await state('maker', 'FINDING', fId);
+        expect(after.deletion).toBeNull();
+        expect(after.deleted).toMatchObject({ decidedBy: expect.objectContaining({ id: id.manager2 }) });
+        expect((await state('manager2', 'FINDING', fId)).actions).toEqual([]);
+        await wf('manager2', 'FINDING', fId, 'REVERT', 'geri al').expect(409);
+        const list = (await http().get('/findings?limit=200').set(as('manager2')).expect(200)).body;
+        expect((list.data ?? list).some((x: any) => x.id === fId)).toBe(false);
+        const again = await http().post('/deletion-requests').set(as('maker')).send({ entityType: 'FINDING', entityId: fId, reason: 'tekrar' }).expect(409);
+        expect(again.body.message).toContain('zaten silindi');
     });
 
     it('Kanban aksiyon planlarını tür adlarıyla gösterir; silinen bulgu panoda yer almaz', async () => {

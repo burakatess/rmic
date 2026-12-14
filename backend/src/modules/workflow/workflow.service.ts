@@ -147,6 +147,8 @@ export class WorkflowService {
         const isAssignee = s.assignee?.id === actor.id;
         const isChecker = s.checker?.id === actor.id;
         const out: ActionHint[] = [];
+        // Silinmiş (silme talebi onaylanmış) kayıtta hiçbir akış adımı açılmaz; kayıt yalnız denetim için görüntülenir.
+        if (s.extra?.deletedAt) return out;
         const add = (action: WorkflowAction, formHref?: string) => {
             if (nextStageFor(s.entityType, action, s.stage)) out.push({ action, label: actionLabelFor(s.entityType, action), needsReason: this.needsReason(s.entityType, action), formHref });
         };
@@ -220,7 +222,9 @@ export class WorkflowService {
             actions: this.hints(snap, actor, ctx),
             // Onay talebi kimde: belirli 2. kontrolcü; yoksa / bulgu kapanışında onaylayabilecek yöneticiler de yazılır.
             approval: snap.stage === 'TAMAMLANDI' ? await this.approvalTargets(type, snap) : null,
-            deletion: extra?.deletionRequestedAt ? {
+            // Onaylanmış silmede deletionRequestedAt iz olarak kalır; bekleyen talep yalnız kayıt silinmemişse vardır.
+            deleted: extra?.deletedAt ? { at: extra.deletedAt, decidedBy: (await this.users([extra.deletionDecidedById ?? extra.deletedById]))[0] ?? null, reason: extra.deletionReason ?? null } : null,
+            deletion: extra?.deletionRequestedAt && !extra?.deletedAt ? {
                 requestedAt: extra.deletionRequestedAt, reason: extra.deletionReason, requestedBy: (await this.users([extra.deletionRequestedById]))[0],
                 approvers: await this.deletions.approversFor(extra.deletionRequestedById),
                 canWithdraw: extra.deletionRequestedById === actor.id,
@@ -256,6 +260,7 @@ export class WorkflowService {
         this.assertType(type);
         const ctx = await this.scope.context(actor);
         const snap = await this.loadOne(type, id, ctx);
+        if (snap.extra?.deletedAt) throw new ConflictException('Bu kayıt silinmiş (silme talebi onaylandı); üzerinde işlem yapılamaz.');
         const target = nextStageFor(type, action, snap.stage);
         if (!target) {
             throw new ConflictException(`'${actionLabelFor(type, action)}' bu aşamada yapılamaz (mevcut: ${stageLabelFor(type, snap.stage)}). Aşamalar atlanamaz.`);

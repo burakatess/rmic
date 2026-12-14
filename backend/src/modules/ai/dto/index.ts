@@ -1,6 +1,6 @@
 import { Type } from 'class-transformer';
 import {
-    IsArray, IsEnum, IsIn, IsInt, IsOptional, IsString, MaxLength, Min, MinLength,
+    IsArray, IsEnum, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min, MinLength,
 } from 'class-validator';
 
 export class ReviewAssessmentDto {
@@ -153,12 +153,14 @@ export class EvalAskDto {
     contentVersion?: number;
 }
 
+/** Kanıt eki: /uploads yükleme kaydı (uploadId) üzerinden bağlanır — dosya bu kullanıcıya ait ve kullanılmamış olmalı. */
 export class EvalAttachmentDto {
-    @IsString() fileName!: string;
-    @IsString() originalName!: string;
-    @IsString() mimeType!: string;
+    @IsString() @IsNotEmpty() uploadId!: string;
+    @IsString() @IsNotEmpty() @MaxLength(255) fileName!: string;
+    @IsString() @IsNotEmpty() @MaxLength(255) originalName!: string;
+    @IsString() @IsNotEmpty() @MaxLength(160) mimeType!: string;
 
-    @IsInt() @Min(0)
+    @IsInt() @Min(1) @Max(10 * 1024 * 1024)
     sizeBytes!: number;
 }
 

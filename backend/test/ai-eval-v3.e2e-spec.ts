@@ -235,4 +235,28 @@ describe('E2E — AI Kontrol & Kanıt Değerlendirme v3', () => {
             await prisma.sourceVersion.update({ where: { id: versionId }, data: { approvalStatus: 'APPROVED' } });
         }
     });
+
+    it('kanıt eki /uploads kaydıyla (uploadId) bağlanır; kayıt tek kullanımlık ve yükleyene ait olmalı, denetim izi yazılır', async () => {
+        const session = await create();
+        const admin = await prisma.user.findUniqueOrThrow({ where: { email: 'admin@e2e.local' } });
+        const viewer = await prisma.user.findUniqueOrThrow({ where: { email: 'viewer@e2e.local' } });
+        const ticket = async (owner: string, n: string) => {
+            const t = await prisma.uploadTicket.create({ data: { fileName: `2026/12/e2e-${n}.jpg`, originalName: 'kanit.jpg', mimeType: 'image/jpeg', sizeBytes: 2319831, uploadedById: owner, expiresAt: new Date(Date.now() + 3600_000) } });
+            return { uploadId: t.id, fileName: t.fileName, originalName: t.originalName, mimeType: t.mimeType, sizeBytes: t.sizeBytes };
+        };
+        const post = (body: unknown) => request(app.getHttpServer()).post(`/ai/eval-sessions/${session.id}/attachments`).set('Authorization', `Bearer ${adminToken}`).send(body);
+
+        // /uploads yanıtı olduğu gibi gönderilir (uploadId dahil) — önceden 400 "property uploadId should not exist".
+        const meta = await ticket(admin.id, 'a');
+        const att = (await post(meta).expect(201)).body;
+        expect(att).toMatchObject({ sessionId: session.id, originalName: 'kanit.jpg', kind: expect.any(String) });
+        expect(await prisma.auditLog.count({ where: { action: 'FILE_UPLOADED', entityType: 'AiEvalAttachment', entityId: att.id } })).toBe(1);
+        // Aynı yükleme ikinci kez bağlanamaz; uploadId'siz veya başkasının yüklemesiyle de bağlanamaz.
+        await post(meta).expect(400);
+        const { uploadId: _drop, ...noTicket } = await ticket(admin.id, 'b');
+        await post(noTicket).expect(400);
+        await post(await ticket(viewer.id, 'c')).expect(400);
+        expect(await prisma.aiEvalAttachment.count({ where: { sessionId: session.id } })).toBe(1);
+    });
 });
+

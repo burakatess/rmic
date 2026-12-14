@@ -1563,7 +1563,7 @@ class ApiClient {
         return this.request<BulkEvalResult>('/ai/eval-sessions/bulk/trash', { method: 'POST', body: { ids } });
     }
 
-    async addAiEvalAttachment(id: string, meta: { fileName: string; originalName: string; mimeType: string; sizeBytes: number }) {
+    async addAiEvalAttachment(id: string, meta: { uploadId: string; fileName: string; originalName: string; mimeType: string; sizeBytes: number }) {
         return this.request(`/ai/eval-sessions/${id}/attachments`, { method: 'POST', body: meta });
     }
 
@@ -1574,7 +1574,7 @@ class ApiClient {
         return this.request(`/ai/eval-sessions/${id}/attachments/${attId}`, { method: 'PATCH', body: meta });
     }
 
-    async replaceAiEvalAttachment(id: string, attId: string, meta: { fileName: string; originalName: string; mimeType: string; sizeBytes: number }) {
+    async replaceAiEvalAttachment(id: string, attId: string, meta: { uploadId: string; fileName: string; originalName: string; mimeType: string; sizeBytes: number }) {
         return this.request(`/ai/eval-sessions/${id}/attachments/${attId}/version`, { method: 'POST', body: meta });
     }
 
