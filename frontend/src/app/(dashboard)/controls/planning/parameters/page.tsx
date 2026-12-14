@@ -26,7 +26,7 @@ export default function ParametersPage() {
                     <p className="mt-1 text-slate-700">Yılın parametreleri Yıllık BT İç Kontrol Planı ile birlikte onaylanır. Onayda kullanılan değerler plan revizyonuna kaydedilir.</p>
                     {selectedYear?.locked && <p className="mt-1 text-xs font-medium text-slate-700">Bu yılın parametreleri ve tatil takvimi kilitli.</p>}
                 </div>
-                <Link href={`/controls/annual-plan?year=${year}`} className="font-semibold text-blue-700 hover:underline">Yıllık plan ve onay işlemlerini aç →</Link>
+                <Link href={`/controls/planning/calendar?year=${year}`} className="font-semibold text-blue-700 hover:underline">Takvim ve onay işlemlerini aç →</Link>
             </div>
             <Tabs activeTab={tab} onChange={setTab} className="mb-5" tabs={[{ key: 'params', label: 'Planlama parametreleri' }, { key: 'holidays', label: 'Resmî tatiller' }, { key: 'years', label: 'Planlama yılları' }, { key: 'units', label: 'Birimler' }]} />
             {tab === 'params' && <ParamsTab key={year} onChange={reload} />}

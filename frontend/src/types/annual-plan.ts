@@ -133,7 +133,7 @@ export interface AnnualPlanPreview {
     assignmentBlocked: { controlId: string; controlCode: string; name: string }[];
     /** Uyarı: kapsama alınıyor ama bu yıl kalan dönemi olmadığı için görev oluşmayacak. */
     noUpcomingTasks?: { controlId: string; controlCode: string; name: string; frequency: string }[];
-    taskSummary: { toCreate: number; toCancel: number; protectedCount: number };
+    taskSummary: { toCreate: number; toCancel: number; protectedCount: number; moved?: number };
     blocked: boolean;
 }
 

@@ -22,7 +22,8 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     ports:
-      - "3001:3001"
+      - "127.0.0.1:3001:3001"
+      - "[::1]:3001:3001"
     volumes:
       # Kanıt dosyaları container yeniden oluşturulduğunda kaybolmamalı.
       - ./backend/uploads:/app/uploads
@@ -82,14 +83,18 @@ services:
         # NEXT_PUBLIC_* derleme anında gömülür; tarayıcı "backend" host'unu
         # çözemez, bu yüzden host üzerinden erişilebilen adresi veriyoruz.
         NEXT_PUBLIC_API_URL: http://localhost:3001/api
-        # Hızlı demo giriş kutusu AÇIK (kullanıcı kararı 2026-12-02; 2026-12-01'de kapatılmıştı).
-        # Kutu demo hesap adlarını ve ortak şifreyi gösterir; gerçek dış kullanıma açılırken "false" yapın.
-        NEXT_PUBLIC_SHOW_DEMO_LOGIN: "true"
+        # Hesap kısayolları yalnız yerel tarayıcı adreslerinde görünür.
+        NEXT_PUBLIC_SHOW_LOGIN_SHORTCUTS: "true"
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
+      - "[::1]:3000:3000"
+    env_file:
+      - path: ./frontend/.env.local-shortcuts
+        required: false
     environment:
       NEXT_PUBLIC_API_URL: http://localhost:3001/api
+      LOCAL_SHORTCUT_AUTH_URL: http://backend:3001/api/auth/login
     depends_on:
       - backend
 

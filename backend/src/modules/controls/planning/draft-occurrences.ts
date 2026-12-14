@@ -31,10 +31,10 @@ export async function syncDraftOccurrences(db: Prisma.TransactionClient, draftId
         if (!item.inScope) continue;
         const scope = byControl.get(item.controlId);
         const definition = definitions.get(item.controlId);
-        const date = item.controlDate ?? scope?.controlDate ?? definition?.controlDate ?? item.control.controlDate;
+        const date = item.frequency ? item.controlDate : scope?.controlDate ?? definition?.controlDate ?? item.control.controlDate;
         const periods = computeScopePeriods(item.frequency ?? scope?.frequency ?? definition?.frequency ?? item.control.frequency, draft.year, {
-            referenceMonth: item.referenceMonth ?? scope?.referenceMonth,
-            selectedMonths: item.selectedMonths.length ? item.selectedMonths : scope?.selectedMonths ?? definition?.selectedMonths ?? item.control.selectedMonths,
+            referenceMonth: item.frequency ? item.referenceMonth : scope?.referenceMonth,
+            selectedMonths: item.frequency ? item.selectedMonths : scope?.selectedMonths ?? definition?.selectedMonths ?? item.control.selectedMonths,
             controlDate: date ? new Date(date) : null,
         });
         const activeKeys = new Set(filterPeriodsByValidity(periods, item.plannedStartDate ?? scope?.plannedStartDate, item.plannedEndDate ?? scope?.plannedEndDate)

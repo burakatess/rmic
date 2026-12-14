@@ -19,6 +19,7 @@ export interface PlanRow {
     retrospectiveReason?: string | null;
     pendingAction: 'ADD' | 'REMOVE' | 'MODIFY' | 'NONE'; versionBehind: boolean; version: number; referenceMonth: number | null;
     frequency: string; freqName: string; months: number[]; counts: number[]; annual: number;
+    testMonths?: number[];
     unit: { hz: number; uyg: number; deg: number; ik: number }; src: { hz: string; uyg: string; deg: string; ik: string };
     secondRequired: boolean; firstUnit: number; unitTotal: number; workload: number; firstWL: number; secondWL: number;
     monthlyWL: number[]; monthlyFirst: number[]; monthlySecond: number[]; missing: string[]; auto: AutomationCalc | null;
@@ -28,6 +29,10 @@ export interface PlanRow {
     assigneeId: string | null; secondControllerId: string | null; validFrom: string | null; validTo: string | null; riskIds: string[]; regulationArticleIds: string[]; hasMehaz: boolean;
     monthAssignments?: MonthAssignment[];
     plannedStartDate: string | null; plannedEndDate: string | null; planningNote: string | null; yearOverrides: Record<string, unknown>;
+    /** Taslak kalemi uygulanmış (onaylanıp testleri üretilmiş) mı. */
+    draftApplied?: boolean;
+    /** Yılın operasyonel testleri (iptal/kapsam dışı hariç); byMonth: planlanan aya göre test kodu ve durumu. */
+    tests?: { generated: number; started: number; completed: number; byMonth: Record<number, { testNo: string; status: string }> };
 }
 
 export interface MonthlyRow { no: number; name: string; exec: number; wl: number; first: number; second: number; cap: number; util: number; distinct: number }

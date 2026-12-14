@@ -2,6 +2,7 @@
 import api from './api';
 import type { PlanningTemplateReference } from './planning-excel';
 import type { FieldMeta, Holiday, PlanningAnalysis, PlanningParam, PlanningYearRow, TeamMember } from '@/types/planning';
+import type { CalendarPreview, CalendarSettings } from '@/components/controls/calendar/calendar-model';
 
 export type YearTransferGroup = 'INVENTORY' | 'PARAMETERS' | 'TEAM' | 'RISKS' | 'REGULATIONS' | 'ORGANIZATION' | 'CALENDAR' | 'ASSIGNMENTS';
 export interface YearTransfer {
@@ -69,6 +70,8 @@ export const planningApi = {
     optGroups: () => api.request<any[]>(`${P}/opt-groups`),
     saveOptGroup: (id: string | null, body: Body) => api.request<any>(id ? `${P}/opt-groups/${id}` : `${P}/opt-groups`, { method: id ? 'PATCH' : 'POST', body }),
     scenario: (year: number, body: Body) => api.request<any>(`${P}/${year}/scenario`, { method: 'POST', body }),
+    calendarPreview: (year: number, body: CalendarSettings & { controlId: string; inScope: boolean }) =>
+        api.request<CalendarPreview>(`${P}/${year}/calendar-preview`, { method: 'POST', body }),
     scenarios: (year: number) => api.request<any[]>(`${P}/${year}/scenarios`),
     saveScenario: (year: number, name: string, params: Body) => api.request<any>(`${P}/${year}/scenarios`, { method: 'POST', body: { name, params } }),
     deleteScenario: (id: string) => api.request<any>(`${P}/scenarios/${id}`, { method: 'DELETE' }),

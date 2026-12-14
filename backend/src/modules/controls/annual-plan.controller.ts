@@ -94,6 +94,17 @@ export class AnnualPlanController {
         return this.service.saveDraftItems(year, userId, permissions || [], dto, { scope: query.scope, directorateId: query.directorateId });
     }
 
+    /** Spec 5.4 — Envanterden yıllık planlama kayıtlarını oluşturur (test üretmez, idempotent). */
+    @Post(':year/generate-from-inventory')
+    async generateFromInventory(
+        @Param('year', ParseIntPipe) year: number,
+        @CurrentUser('id') userId: string,
+        @CurrentUser('permissions') permissions: string[],
+        @Query() query: AnnualPlanWorkspaceQueryDto,
+    ) {
+        return this.service.generateFromInventory(year, userId, permissions || [], { scope: query.scope, directorateId: query.directorateId });
+    }
+
     @Post(':year/draft/bulk')
     async bulkDraftAction(
         @Param('year', ParseIntPipe) year: number,

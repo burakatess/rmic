@@ -1,15 +1,16 @@
 /**
  * Planlama parametrelerinin VARSAYILAN seti — yalnız hiçbir yılın seti yokken ilk yıl açılışında kullanılır.
- * Kaynak: BT İç Kontrol Planlama Platformu v1.1 başlangıç parametreleri (genel gruplar). Kuruma özgü
- * sınıflandırmalar (ALAN, ALTALAN, YONTEM, UZMANLIK) Parametre Yönetimi veya Excel ile girilir.
+ * Kaynak: BT İç Kontrol Planlama Platformu v1.1 başlangıç parametreleri (genel gruplar). ALAN, ALTALAN ve YONTEM
+ * için örnek set planning-example-params.ts'ten eklenir (değiştirilebilir); UZMANLIK Parametre Yönetimi'nden girilir.
  * Değer tipleri: SIKLIK {tip, aralik, carpan, ikinci, donemSonu}; DERINLIK {hz, uyg, deg, ik} (saat);
  * OTOTUR oran (0-1); ZORLUK {gelistirme (saat), puan}; VERIERISIM puan; SYS sayı/dizi/metin/bool.
  */
 import { PlanningParam } from './planning-calc';
+import { EXAMPLE_CLASSIFICATION_PARAMS } from './planning-example-params';
 
 export interface DefaultParam extends PlanningParam { description?: string | null; isSystem?: boolean }
 
-export const DEFAULT_PLANNING_PARAMS: DefaultParam[] = [
+const BASE_PLANNING_PARAMS: DefaultParam[] = [
  {
   "group": "SIKLIK",
   "code": "DAILY",
@@ -995,3 +996,6 @@ export const DEFAULT_PLANNING_PARAMS: DefaultParam[] = [
   "isSystem": false
  }
 ];
+
+/** Genel gruplar + örnek Kontrol Alanı / Alt Alanı / Yöntemi seti (2026-12-05). */
+export const DEFAULT_PLANNING_PARAMS: DefaultParam[] = [...BASE_PLANNING_PARAMS, ...EXAMPLE_CLASSIFICATION_PARAMS];

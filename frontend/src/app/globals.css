@@ -280,6 +280,11 @@ details summary::-webkit-details-marker {
   display: none;
 }
 
+/* Keep closed sidebar lists out of layout, including nested disclosures. */
+.sidebar-nav details:not([open]) > ul {
+  display: none;
+}
+
 /* === OVERLAY === */
 .overlay-backdrop {
   position: fixed;

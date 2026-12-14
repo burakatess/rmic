@@ -4,6 +4,7 @@ import { matchesPermission } from '@/lib/permission-match';
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import api from '@/lib/api';
+import type { LoginShortcut } from '@/lib/login-shortcuts';
 
 /* ============================================
    PEPE + ABOUBAKAR — Auth Context & Provider
@@ -31,6 +32,7 @@ interface AuthContextType {
   loading: boolean;
   isAuthenticated: boolean;
   login: (email: string, password: string) => Promise<void>;
+  loginWithShortcut: (account: LoginShortcut) => Promise<void>;
   logout: () => void;
   refreshUser: () => Promise<void>;
   // Permission checks
@@ -94,8 +96,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [loading, user, pathname, router]);
 
-  const login = useCallback(async (email: string, password: string) => {
-    const data = await api.login(email, password);
+  const completeLogin = useCallback(async (data: { accessToken: string; refreshToken?: string }) => {
     localStorage.setItem('accessToken', data.accessToken);
     if (data.refreshToken) {
       localStorage.setItem('refreshToken', data.refreshToken);
@@ -117,6 +118,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
     router.push('/dashboard');
   }, [router]);
+
+  const login = useCallback(async (email: string, password: string) => {
+    await completeLogin(await api.login(email, password));
+  }, [completeLogin]);
+
+  const loginWithShortcut = useCallback(async (account: LoginShortcut) => {
+    const response = await fetch('/api/local-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ account }),
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) throw new Error(data?.message ?? 'Hızlı giriş tamamlanamadı.');
+    await completeLogin(data);
+  }, [completeLogin]);
 
   const refreshUser = useCallback(async () => {
     const profile = await api.getProfile();
@@ -172,6 +188,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     loading,
     isAuthenticated: !!user,
     login,
+    loginWithShortcut,
     logout,
     refreshUser,
     hasPermission,

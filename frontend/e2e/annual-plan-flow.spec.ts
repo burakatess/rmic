@@ -40,6 +40,8 @@ test('yıllık plan: hazırla → gönder → başka yönetici onaylar → uygul
     test.setTimeout(150_000);
     const adminCtx = await browser.newContext({ baseURL: 'http://127.0.0.1:3100' });
     const mgrCtx = await browser.newContext({ baseURL: 'http://127.0.0.1:3100' });
+    adminCtx.setDefaultTimeout(15_000);
+    mgrCtx.setDefaultTimeout(15_000);
     const admin = await adminCtx.newPage();
     const manager = await mgrCtx.newPage();
     const adminToken = await login(admin, 'playwright-admin@e2e.local');
@@ -79,75 +81,52 @@ test('yıllık plan: hazırla → gönder → başka yönetici onaylar → uygul
     await unitColumn.check();
     await expect(inventory.getByRole('columnheader', { name: 'Birim', exact: true })).toBeVisible();
     await admin.getByText('Kolonlar', { exact: true }).click();
-    await row.getByRole('checkbox').check();
-    await admin.getByRole('button', { name: 'Yıllık BT İç Kontrol Planını Üret' }).click();
-    await admin.getByRole('dialog').getByLabel('Plan yılı').fill(String(YEAR));
-    await admin.getByRole('button', { name: 'Taslağa al ve takvimi aç' }).click();
-    await expect(admin).toHaveURL(new RegExp(`/controls/planning/calendar\\?year=${YEAR}`));
-    const beforeApply = await json<{ yearScopes: Array<{ year: number }> }>(
-        await request.get(`${API}/controls/${control!.id}`, { headers: auth(adminToken) }));
-    expect(beforeApply.yearScopes.some(scope => scope.year === YEAR)).toBe(false);
+    const calendarUrl = `/controls/planning/calendar?year=${YEAR}`;
+    await gotoStable(admin, calendarUrl);
+    const calendarRow = admin.getByRole('row').filter({ hasText: CONTROL_NAME });
+    await expect(calendarRow).toContainText('Planlanmadı');
+    await calendarRow.getByRole('button', { name: /planlama bilgilerini düzenle/ }).click();
+    const settings = admin.getByRole('dialog');
+    await settings.getByLabel('Kontrol periyodu').selectOption('QUARTERLY');
+    await settings.getByRole('combobox', { name: '1. dönem', exact: true }).selectOption('2');
+    await settings.getByLabel('Geçerlilik başlangıcı').fill(`${YEAR}-02-01`);
+    await settings.getByLabel('Hazırlık', { exact: true }).fill('1.5');
+    await settings.getByRole('button', { name: 'Plana al', exact: true }).click();
+    await expect(calendarRow.getByTestId(`chip-${control!.controlId}-2`)).toBeVisible();
+    await calendarRow.getByRole('combobox', { name: /birinci kontrolcü/ }).selectOption(me.id);
+    await calendarRow.getByRole('combobox', { name: /ikinci kontrolcü/ }).selectOption(mgr.id);
+    await admin.getByTestId('calendar-save').click();
+    await expect(admin.getByTestId('calendar-save')).toBeDisabled();
+    await admin.reload();
+    await calendarRow.getByRole('button', { name: /planlama bilgilerini düzenle/ }).click();
+    await expect(settings.getByLabel('Geçerlilik başlangıcı')).toHaveValue(`${YEAR}-02-01`);
+    await expect(settings.getByLabel('Hazırlık', { exact: true })).toHaveValue('1.5');
+    await settings.getByRole('button', { name: 'Vazgeç' }).click();
 
-    const ws0 = await json<{ draftRevision: number }>(await request.get(`${API}/controls/annual-plan/${YEAR}/workspace`, { headers: auth(adminToken) }));
-    await json(await request.post(`${API}/controls/annual-plan/${YEAR}/draft/items`, {
-        headers: auth(adminToken),
-        data: {
-            expectedRevision: ws0.draftRevision,
-            items: [{ controlId: control!.id, inScope: true, frequency: 'QUARTERLY', referenceMonth: 2, assigneeId: me.id, secondControllerId: mgr.id, reason: 'Playwright plan akışı' }],
-        },
-    }));
+    await admin.getByTestId('calendar-submit').click();
+    await admin.getByTestId('submit-plan-confirm').click();
+    await expect(admin.getByTestId('calendar-workflow')).toHaveAttribute('data-status', 'PENDING_APPROVAL');
+    await expect(admin.getByTestId('calendar-workflow')).toContainText('Playwright Yönetici');
+    await expect(admin.getByTestId('calendar-approve')).toHaveCount(0);
 
-    await gotoStable(admin, `/controls/planning/calendar?year=${YEAR}`);
-    const calendarRow = admin.getByRole('row').filter({ hasText: `${YEAR}-${control!.controlId}` });
-    const february = calendarRow.getByRole('cell').nth(3);
-    const march = calendarRow.getByRole('cell').nth(4);
-    await expect(february).toHaveAttribute('data-occurrence-id', /.+/);
-    const periodId = await february.getAttribute('data-occurrence-id');
-    await calendarRow.getByTitle(/^Şubat:/).dragTo(march);
-    await expect(admin.getByRole('dialog').getByLabel('İlk uygulama ayı')).toHaveValue('3');
-    await admin.getByRole('dialog').getByRole('button', { name: 'Taslağa kaydet' }).click();
-    await expect(calendarRow.getByTitle(/^Mart:/)).toBeVisible();
-    await expect(march).toHaveAttribute('data-occurrence-id', periodId!);
-    await admin.getByRole('button', { name: 'Geri al', exact: true }).click();
-    await expect(calendarRow.getByTitle(/^Şubat:/)).toBeVisible();
-
-    await gotoStable(admin, `/controls/annual-plan?year=${YEAR}`);
-    await expect(admin.getByTestId('plan-stepper').getByText('Taslak')).toBeVisible();
-    await expect(admin.getByTestId('plan-stepper').locator('li[aria-current="step"]')).toContainText('Taslak');
-
-    // ── 2) Önizle → Onaya Gönder; gönderen kendi planını onaylayamaz ─────────────────────
-    await expect(admin.getByRole('heading', { name: 'Aylık İş Yükü Grafiği' })).toHaveCount(0);
-    await admin.getByRole('button', { name: 'İş yükünü göster' }).click();
-    await expect(admin.getByRole('heading', { name: 'Aylık İş Yükü Grafiği' })).toBeVisible();
-    await expect(admin.getByRole('heading', { name: 'Kontrolcü İş Yükü Planı' })).toBeVisible();
-    await admin.getByRole('button', { name: 'İş yükünü gizle' }).click();
-    await admin.getByRole('button', { name: 'Planı Önizle', exact: true }).click();
-    await admin.getByRole('button', { name: 'Onaya Gönder' }).click();
-    await expect(admin.getByTestId('plan-stepper').locator('li[aria-current="step"]')).toContainText('Onay Bekliyor');
-    await expect(admin.getByText('gönderen kendi planını onaylayamaz')).toBeVisible();
-    // Kimin onaylayacağı açıkça yazar (gönderen hariç yetkili yönetici).
-    await expect(admin.getByTestId('pending-approval')).toContainText('Onaylayacak');
-    await expect(admin.getByTestId('pending-approval')).toContainText('Playwright Yönetici');
-    await expect(admin.getByTestId('pending-approval')).toContainText('Gönderen: Playwright Admin');
-    await expect(admin.getByRole('button', { name: 'Onayla', exact: true })).toHaveCount(0);
-
-    // ── 3) Başka yönetici: gerekçesiz "Değişiklik İste" kapalı; notla onay ──────────────
-    await gotoStable(manager, `/controls/annual-plan?year=${YEAR}`);
-    await manager.getByRole('button', { name: 'Değişiklik İste' }).click();
-    await expect(manager.getByRole('button', { name: 'Gönder' })).toBeDisabled(); // gerekçe zorunlu
-    await manager.getByRole('button', { name: 'Vazgeç' }).click();
-    await manager.getByRole('button', { name: 'Onayla', exact: true }).click();
-    await manager.getByLabel(/Karar notu/).fill('Kapsam ve takvim uygun');
+    await gotoStable(manager, calendarUrl);
+    await manager.getByRole('button', { name: 'Düzeltme iste', exact: true }).click();
+    await expect(manager.getByRole('dialog').getByRole('button', { name: 'Düzeltme iste', exact: true })).toBeDisabled();
+    await manager.getByRole('dialog').getByRole('button', { name: 'Vazgeç' }).click();
+    await manager.getByTestId('calendar-approve').click();
+    await manager.getByLabel('Not (isteğe bağlı)').fill('Kapsam ve takvim uygun');
     await manager.getByRole('dialog').getByRole('button', { name: 'Onayla', exact: true }).click();
-    await expect(manager.getByTestId('plan-stepper').locator('li[aria-current="step"]')).toContainText('Onaylandı');
+    await expect(manager.getByTestId('calendar-workflow')).toHaveAttribute('data-status', 'APPROVED');
+    await manager.getByRole('button', { name: 'Onay ve revizyon geçmişi' }).click();
     await manager.getByRole('button', { name: /Karar geçmişi/ }).click();
     await expect(manager.getByTestId('plan-history')).toContainText('Kapsam ve takvim uygun');
-    await expect(manager.getByTestId('plan-history')).toContainText('Playwright Yönetici');
 
-    // ── 4) Onaylı plan uygulanır ────────────────────────────────────────────────────────
-    await manager.getByRole('button', { name: 'Görev Önizlemesini Aç' }).click();
-    await manager.getByRole('button', { name: 'Kontrol Testlerini Üret' }).click();
-    await expect(manager.getByTestId('plan-stepper')).toHaveAttribute('data-status', 'APPLIED');
+    await manager.getByTestId('generate-all').click();
+    await manager.getByTestId('generate-tests-confirm').click();
+    await expect(manager.getByTestId('calendar-workflow')).toHaveAttribute('data-status', 'APPLIED');
+    await manager.getByRole('link', { name: 'Kontrol Testlerine Git' }).click();
+    await expect(manager.getByRole('heading', { name: 'Yıllık BT İç Kontrol Planı' })).toBeVisible();
+    await expect(manager.getByRole('link', { name: `${YEAR}-${control!.controlId}-T1` })).toBeVisible();
     const scopeVersion = async () => {
         const c = await json<{ yearScopes: Array<{ year: number; controlVersion: number | null }> }>(await request.get(`${API}/controls/${control!.id}`, { headers: auth(adminToken) }));
         return c.yearScopes.find(s => s.year === YEAR)?.controlVersion;
@@ -245,6 +224,8 @@ test('envanter Excel şablonu seçim listeleriyle indirilir ve yeni kontroller i
     }));
     await gotoStable(page, '/controls');
     await page.getByRole('link', { name: 'İçe Aktar', exact: true }).click();
+    await page.waitForURL(/\/controls\/planning\/import-export/);
+    await expect(page.getByRole('button', { name: 'Boş şablonu indir' })).toBeVisible();
     await page.getByLabel('Planlama yılı').selectOption(String(templateYear));
     const [download] = await Promise.all([
         page.waitForEvent('download'),
@@ -258,14 +239,15 @@ test('envanter Excel şablonu seçim listeleriyle indirilir ve yeni kontroller i
     const columns = new Map<string, number>();
     entry.getRow(1).eachCell((cell, index) => columns.set(cell.text, index));
     expect([...columns.keys()]).toEqual(expect.arrayContaining([
-        'Kontrol Kodu', 'Kontrol Tanımı', 'GMY', 'Direktörlük', 'Birim', 'Kontrol Alanı', 'Kontrol Alt Alanı',
+        'Kontrol Kodu', 'Kontrol Adı', 'Kontrol Tanımı', 'GMY', 'Direktörlük', 'Birim', 'Kontrol Alanı', 'Kontrol Alt Alanı',
         'Kontrol Türü', 'Kontrol Niteliği', 'Kontrol Yöntemi', 'Kontrol Sıklığı', 'Teknik Derinlik',
         'Hazırlık Süresi (Saat)', 'Uygulama Süresi (Saat)', 'Değerlendirme Süresi (Saat)',
         'İkinci Kontrolcü Süresi (Saat)', 'Mehaz', 'Test Adımları', 'İletişim Kişisi', 'Kontrolör Notu',
     ]));
     expect(columns.has('Planlama Yılı')).toBe(false);
     expect(columns.has('Kontrol No')).toBe(false);
-    expect(columns.has('Kontrol Adı')).toBe(false);
+    const guide = workbook.getWorksheet('02 – Kullanım Rehberi')!;
+    expect(guide.getRow(columns.get('Kontrol Adı')! + 1).getCell(2).text).toBe('Kontrolün açıklayıcı adı.');
     expect(columns.has('Yıl Kapsamı')).toBe(false);
     expect(columns.has('Envanter Durumu')).toBe(false);
     expect(columns.has('Durum')).toBe(false);
@@ -294,11 +276,11 @@ test('envanter Excel şablonu seçim listeleriyle indirilir ve yeni kontroller i
     frequencies.forEach(([label], index) => {
         const values = {
             'İşlem Türü': 'EKLE', 'Kontrol Tanımı': `Şablon gidiş dönüş testi – ${label}`,
+            'Kontrol Adı': `Excel kontrolü – ${label}`,
             'GMY': gmy.name, 'Direktörlük': directorate.name, 'Birim': unit.name,
             'Kontrol Alanı': area.name, 'Kontrol Türü': 'Teknik', 'Kontrol Niteliği': 'Önleyici',
             'Kontrol Sıklığı': label, 'Teknik Derinlik': 2, 'Hazırlık Süresi (Saat)': 1.5,
             'Test Adımları': 'Kanıtı inceleyin.', 'İletişim Kişisi': 'playwright-manager@e2e.local', 'Kontrolör Notu': 'Örnek not.',
-            'Geçerlilik Başlangıcı': `${templateYear}-01-01`,
         };
         for (const [title, value] of Object.entries(values)) entry.getCell(index + 2, columns.get(title)!).value = value;
     });
@@ -316,10 +298,11 @@ test('envanter Excel şablonu seçim listeleriyle indirilir ve yeni kontroller i
     await approveImport.click();
     await page.getByRole('dialog').getByRole('button', { name: 'Aktar', exact: true }).click();
     await expect(page.getByText('Aktarım tamamlandı.', { exact: true })).toBeVisible({ timeout: 30_000 });
-    const saved = await json<{ data: Array<{ frequency: string; prepHours: number; directorateId: string; automation: string; testSteps: string; notes: string; contactPersonId: string }> }>(
+    const saved = await json<{ data: Array<{ name: string; frequency: string; prepHours: number; directorateId: string; automation: string; testSteps: string; notes: string; contactPersonId: string }> }>(
         await request.get(`${API}/controls`, { headers, params: { search: 'Şablon gidiş dönüş testi' } }),
     );
     expect(saved.data.map(control => control.frequency).sort()).toEqual(frequencies.map(([, code]) => code).sort());
+    expect(saved.data.map(control => control.name).sort()).toEqual(frequencies.map(([label]) => `Excel kontrolü – ${label}`).sort());
     expect(saved.data.every(control => control.prepHours === 1.5 && control.directorateId === directorate.id
         && control.automation === 'MANUAL' && control.testSteps === 'Kanıtı inceleyin.' && control.notes === 'Örnek not.' && control.contactPersonId)).toBe(true);
 

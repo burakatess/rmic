@@ -12,6 +12,7 @@ import {
 import type { ColumnDef, ActiveFilterChip, AdvancedFilterField } from '@/components/ui';
 import { useToast } from '@/components/ui/Toast';
 import { DeletionRequestButton } from '@/components/workflow/DeletionRequestButton';
+import { BulkTestDeletionModal } from '@/components/workflow/BulkTestDeletionModal';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -74,9 +75,6 @@ const MONTHS_SHORT = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 
 /** Gecikmiş testi belirleyen tek predicate — panoyla aynı kural */
 const isOverdue = (t: ControlTest) => t.timingStatus === 'GECIKMIS';
 
-const IconCalendar = ({ className = 'w-3.5 h-3.5' }: { className?: string }) => (
-    <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
-);
 const IconWarning = ({ className = 'w-3.5 h-3.5' }: { className?: string }) => (
     <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>
 );
@@ -94,8 +92,6 @@ interface ListState {
     activeFilters: Record<string, string>;
     colFilters: Record<string, string>;
     selectedMonth: number | null;
-    /** 'all' = tüm yıllar (ay seçiliyse ay bu yıla göre süzülür). */
-    selectedYear?: number | 'all';
     page: number;
 }
 // Sütun süzgeci → sunucu sorgu parametresi (süzgeç tüm kayıtlarda uygulanır, yalnız açık sayfada değil).
@@ -105,7 +101,7 @@ const loadListState = (): Partial<ListState> => {
     try {
         const params = new URLSearchParams(window.location.search);
         const raw = sessionStorage.getItem(LIST_STATE_KEY);
-        const saved = raw ? JSON.parse(raw) : {};
+        const saved = raw && params.get('view') === 'tests' && !params.has('month') ? JSON.parse(raw) : {};
         const filterKeys = ['assigneeIds', 'secondControllerIds', 'status', 'findingStatus', 'directorateId', 'overdue'];
         const urlFilters = Object.fromEntries(filterKeys.map(k => [k, params.get(k)]).filter(([, value]) => value));
         return {
@@ -113,7 +109,6 @@ const loadListState = (): Partial<ListState> => {
             ...(params.has('search') ? { searchQuery: params.get('search') || '' } : {}),
             ...(Object.keys(urlFilters).length ? { activeFilters: { ...(saved.activeFilters || {}), ...urlFilters } } : {}),
             ...(params.has('month') ? { selectedMonth: params.get('month') === 'all' ? null : Number(params.get('month')) - 1 } : {}),
-            ...(params.has('year') ? { selectedYear: params.get('year') === 'all' ? 'all' as const : Number(params.get('year')) || new Date().getFullYear() } : {}),
             ...(params.has('page') ? { page: Math.max(1, Number(params.get('page')) || 1) } : {}),
         };
     } catch { return {}; }
@@ -121,9 +116,13 @@ const loadListState = (): Partial<ListState> => {
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
-function ControlTestingPageContent() {
+function ControlTestingPageContent({ year }: { year: number }) {
     const { error: showError } = useToast();
-    const { user } = useAuth();
+    const { user, hasAnyPermission, hasPermission } = useAuth();
+    // Toplu silme talebi: tekil talepteki yetkiyle aynı (yönetici ya da test yetkisi); son karar sunucuda.
+    const canRequestDeletion = hasAnyPermission(['control:test', 'test:execute', 'control:*']);
+    const [selected, setSelected] = useState<Set<string>>(new Set());
+    const [bulkDelete, setBulkDelete] = useState<null | 'selected' | 'all'>(null);
     const storageKey = `control-tests-${user?.id ?? 'default'}`;
     const [layout, setLayout] = useState<{ order: string[]; pinned: string; group: string }>({ order: [], pinned: 'testNo', group: '' });
     const [arrange, setArrange] = useState(false);
@@ -147,47 +146,38 @@ function ControlTestingPageContent() {
     const [searchQuery, setSearchQuery] = useState(initial.searchQuery ?? '');
     const [activeFilters, setActiveFilters] = useState<Record<string, string>>(initial.activeFilters ?? {});
     const [colFilters, setColFilters] = useState<Record<string, string>>(initial.colFilters ?? {});
-    // Not: initial.selectedMonth ?? ... KULLANILMAZ — kaydedilmiş "Tümü" (null)
-    // ile "hiç kayıt yok" (undefined) birbirine karışır. Anahtarın sessionStorage'da
-    // gerçekten var olup olmadığına bakılır.
-    const [selectedMonth, setSelectedMonth] = useState<number | null>(
-        'selectedMonth' in initial ? (initial.selectedMonth as number | null) : new Date().getMonth()
-    );
-    const [selectedYear, setSelectedYear] = useState<number | 'all'>(initial.selectedYear ?? new Date().getFullYear());
+    const [selectedMonth, setSelectedMonth] = useState<number | null>(initial.selectedMonth ?? null);
     const [page, setPage] = useState(initial.page ?? 1);
     const pageSize = 25;
-    // Ay süzgecinin yılı: seçili yıl (Tüm yıllar seçiliyse bu yıl).
-    const monthYear = selectedYear === 'all' ? new Date().getFullYear() : selectedYear;
-    const yearOptions = useMemo(() => {
-        const y = new Date().getFullYear();
-        return [...new Set([y - 2, y - 1, y, y + 1, y + 2, ...(typeof selectedYear === 'number' ? [selectedYear] : [])])].sort((a, b) => a - b);
-    }, [selectedYear]);
 
     // Her değişiklikte kalıcı listeleme durumu güncellenir
     useEffect(() => {
         try {
-            sessionStorage.setItem(LIST_STATE_KEY, JSON.stringify({ searchQuery, activeFilters, colFilters, selectedMonth, selectedYear, page } as ListState));
+            sessionStorage.setItem(LIST_STATE_KEY, JSON.stringify({ searchQuery, activeFilters, colFilters, selectedMonth, page } as ListState));
         } catch { /* noop */ }
         const params = new URLSearchParams({ view: 'tests' });
         if (searchQuery) params.set('search', searchQuery);
         Object.entries(activeFilters).forEach(([key, value]) => { if (value && value !== 'all') params.set(key, value); });
-        params.set('year', String(selectedYear));
+        params.set('year', String(year));
         params.set('month', selectedMonth === null ? 'all' : String(selectedMonth + 1));
         if (page > 1) params.set('page', String(page));
         window.history.replaceState(null, '', `${window.location.pathname}?${params.toString()}`);
-    }, [searchQuery, activeFilters, colFilters, selectedMonth, selectedYear, page]);
+    }, [searchQuery, activeFilters, colFilters, selectedMonth, year, page]);
 
     const buildQuery = useCallback((requestedPage: number, limit: number) => {
         const query: Record<string, string | number> = { requestedPage, limit };
         if (searchQuery) query.search = searchQuery;
-        if (selectedYear !== 'all') query.year = selectedYear;
-        if (selectedMonth !== null) { query.month = selectedMonth + 1; query.year = monthYear; }
+        query.year = year;
+        if (selectedMonth !== null) query.month = selectedMonth + 1;
         ['assigneeIds', 'secondControllerIds', 'status', 'findingStatus', 'directorateId'].forEach(key => { if (activeFilters[key] && activeFilters[key] !== 'all') query[key] = activeFilters[key]; });
         if (activeFilters.overdue === 'evet') query.overdue = 'true';
         Object.entries(COLUMN_FILTER_PARAMS).forEach(([col, param]) => { const v = colFilters[col]?.trim(); if (v) query[param] = v; });
         if (colFilters.status) query.status = colFilters.status;
         return query;
-    }, [searchQuery, selectedYear, selectedMonth, monthYear, activeFilters, colFilters]);
+    }, [searchQuery, year, selectedMonth, activeFilters, colFilters]);
+
+    // Süzgeç değişince seçim temizlenir: görünmeyen testler yanlışlıkla talebe girmesin.
+    useEffect(() => { setSelected(new Set()); }, [buildQuery]);
 
     const load = useCallback(async () => {
         setLoading(true);
@@ -212,9 +202,9 @@ function ControlTestingPageContent() {
         if (selectedMonth === null) return tests;
         return tests.filter(t => {
             const d = new Date(t.plannedDate);
-            return d.getMonth() === selectedMonth && d.getFullYear() === monthYear;
+            return d.getMonth() === selectedMonth && d.getFullYear() === year;
         });
-    }, [tests, selectedMonth, monthYear]);
+    }, [tests, selectedMonth, year]);
 
     const filtered = useMemo(() => {
         return monthFiltered.filter(t => {
@@ -388,6 +378,25 @@ function ControlTestingPageContent() {
     };
     const paginated = layout.group ? filtered.slice().sort((left, right) => groupValue(left).localeCompare(groupValue(right), 'tr')) : filtered;
 
+    /** Filtredeki tüm testlerin kimlikleri (Excel dışa aktarımıyla aynı sayfalama); talebi olanlar hariç. */
+    const allFilteredIds = async () => {
+        const ids: string[] = [];
+        for (let next = 1; ; next++) {
+            const response = await api.getAllControlTests(buildQuery(next, 100)) as { data: ControlTest[]; pagination?: { totalPages?: number } };
+            ids.push(...response.data.filter(t => !t.deletionRequestedAt).map(t => t.id));
+            if (next >= (response.pagination?.totalPages ?? 1) || response.data.length === 0) break;
+        }
+        return ids;
+    };
+    const selectableOnPage = paginated.filter(t => !t.deletionRequestedAt);
+    const toggleRow = (id: string) => setSelected(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+    const togglePage = () => setSelected(prev => {
+        const all = selectableOnPage.length > 0 && selectableOnPage.every(t => prev.has(t.id));
+        const n = new Set(prev);
+        selectableOnPage.forEach(t => { if (all) n.delete(t.id); else n.add(t.id); });
+        return n;
+    });
+
     const exportTests = async () => {
         try {
             const rows: ControlTest[] = [];
@@ -396,7 +405,7 @@ function ControlTestingPageContent() {
                 rows.push(...response.data);
                 if (next >= (response.pagination?.totalPages ?? 1) || response.data.length === 0) break;
             }
-            await downloadOperationalTests(rows, selectedYear);
+            await downloadOperationalTests(rows, year);
         } catch (error) {
             showError('Excel dışa aktarılamadı', error instanceof Error ? error.message : undefined);
         }
@@ -406,26 +415,14 @@ function ControlTestingPageContent() {
     return (
         <PageShell>
             <PageHeader
-                title="Kontrol Testleri"
+                title="Yıllık BT İç Kontrol Planı"
                 description="Kontrollere ait test kayıtlarını yönetin — bir test seçip geniş çalışma sayfasında açın"
-                breadcrumbs={[{ label: 'Kontrol Testleri' }]}
+                breadcrumbs={[{ label: 'Yıllık BT İç Kontrol Planı' }]}
+                actions={hasPermission('control:view') ? <Link href={`/controls/annual-plan?view=periods&year=${year}`}
+                    className="text-sm font-semibold text-blue-700 hover:underline">Dönem Kontrolleri</Link> : undefined}
             />
 
-            {/* Yıl + ay seçici */}
             <div className="flex flex-wrap items-center gap-2 mb-3">
-                <label htmlFor="ct-year" className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 mr-1">
-                    <IconCalendar className="w-3.5 h-3.5" />
-                    Yıl:
-                </label>
-                <select
-                    id="ct-year"
-                    value={String(selectedYear)}
-                    onChange={e => { setSelectedYear(e.target.value === 'all' ? 'all' : Number(e.target.value)); setPage(1); }}
-                    className="h-8 px-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-200"
-                >
-                    <option value="all">Tüm yıllar</option>
-                    {yearOptions.map(y => <option key={y} value={y}>{y}</option>)}
-                </select>
                 <span className="text-xs font-medium text-slate-400 ml-2 mr-1">Ay:</span>
                 <button
                     type="button"
@@ -511,8 +508,36 @@ function ControlTestingPageContent() {
                     </li>)}
                 </ol>
             </div>}
+            {canRequestDeletion && (
+                <div className="mb-3 flex flex-wrap items-center gap-2 text-sm" data-testid="bulk-test-delete-bar">
+                    <span className="text-xs text-slate-500">{selected.size ? `${selected.size} test seçildi` : 'Silmek için satır seçin ya da filtredeki tüm testleri seçin'}</span>
+                    <button type="button" disabled={selected.size === 0} onClick={() => setBulkDelete('selected')}
+                        className="h-8 rounded-lg border border-rose-300 bg-white px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-40">
+                        Seçilileri sil ({selected.size})
+                    </button>
+                    <button type="button" disabled={totalCount === 0 || loading} onClick={() => setBulkDelete('all')}
+                        className="h-8 rounded-lg bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-40">
+                        Tümünü sil (filtredeki {totalCount})
+                    </button>
+                    {selected.size > 0 && <button type="button" onClick={() => setSelected(new Set())} className="text-xs text-slate-500 underline">Seçimi temizle</button>}
+                </div>
+            )}
+            {bulkDelete && (
+                <BulkTestDeletionModal
+                    title={bulkDelete === 'all' ? 'Filtredeki tüm testler için silme talebi' : 'Seçili testler için silme talebi'}
+                    count={bulkDelete === 'all' ? totalCount : selected.size}
+                    loadIds={bulkDelete === 'all' ? allFilteredIds : async () => [...selected]}
+                    onClose={() => setBulkDelete(null)}
+                    onDone={() => { setBulkDelete(null); setSelected(new Set()); load(); }}
+                />
+            )}
             <DataTable
                 key={storageKey}
+                showCheckbox={canRequestDeletion}
+                selectedRows={selected}
+                onRowSelect={toggleRow}
+                onSelectAll={togglePage}
+                isRowSelectable={t => !t.deletionRequestedAt}
                 columns={displayColumns}
                 data={paginated}
                 groupLabel={layout.group ? groupValue : undefined}
@@ -533,13 +558,12 @@ function ControlTestingPageContent() {
                 toolbar={
                     <SavedViewMenu
                         storageKey={storageKey}
-                        getPayload={() => ({ search: searchQuery, filters: activeFilters, columnFilters: colFilters, selectedMonth, selectedYear })}
+                        getPayload={() => ({ search: searchQuery, filters: activeFilters, columnFilters: colFilters, selectedMonth })}
                         onApply={(p) => {
                             setSearchQuery(typeof p.search === 'string' ? p.search : '');
                             setActiveFilters((p.filters as Record<string, string>) || {});
                             setColFilters((p.columnFilters as Record<string, string>) || {});
                             setSelectedMonth(typeof p.selectedMonth === 'number' ? p.selectedMonth : null);
-                            setSelectedYear(typeof p.selectedYear === 'number' || p.selectedYear === 'all' ? p.selectedYear as number | 'all' : new Date().getFullYear());
                             setPage(1);
                         }}
                     />
@@ -549,10 +573,10 @@ function ControlTestingPageContent() {
     );
 }
 
-export default function ControlTestingPage() {
+export default function ControlTestingPage({ year }: { year: number }) {
     return (
         <Suspense fallback={<PageShell><div className="p-6 text-center text-sm text-slate-500">Yükleniyor...</div></PageShell>}>
-            <ControlTestingPageContent />
+            <ControlTestingPageContent year={year} />
         </Suspense>
     );
 }

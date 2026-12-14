@@ -63,7 +63,7 @@ async function bootstrap() {
         ],
     });
     // Yıllık plan akışı (e2e/annual-plan-flow.spec.ts): ikinci yönetici + yalnızca bu akışta kullanılan kontrol.
-    await createTestUser(prisma, roles['RISK_CONTROL_MANAGER'], {
+    const manager = await createTestUser(prisma, roles['RISK_CONTROL_MANAGER'], {
         email: 'playwright-manager@e2e.local', firstName: 'Playwright', lastName: 'Yönetici',
     });
     const planControl = await createTestControl(prisma, { ownerId: admin.id, directorateId: directorate.id });
@@ -75,6 +75,17 @@ async function bootstrap() {
         data: inventoryControls.map(row => ({
             controlId: row.id, year: new Date().getFullYear(), definition: inventoryDefinition(row) as Prisma.InputJsonObject,
         })),
+    });
+    const currentYear = new Date().getFullYear();
+    await prisma.planningTeamMember.createMany({
+        data: [
+            { year: 2026, userId: auditor.id, areaCodes: [], expertiseCodes: [] },
+            ...[admin, manager].map(user => ({ year: currentYear + 1, userId: user.id, areaCodes: [], expertiseCodes: [] })),
+        ],
+    });
+    await prisma.controlInventoryYear.create({
+        data: { controlId: planControl.id, year: currentYear + 1,
+            definition: inventoryDefinition(inventoryControls.find(row => row.id === planControl.id)!) as Prisma.InputJsonObject },
     });
     const annualDraft = await prisma.annualPlanDraft.create({
         data: { year: 2026, revision: 1, status: 'OPEN', updatedById: admin.id },

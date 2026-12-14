@@ -418,7 +418,31 @@ export class ControlsService {
         const linkedFindings = [...linkedMap.values()].map(e => ({ ...e.finding, viaTests: e.tests }));
         const paramSet = await this.planningParams?.getParams(currentYear);
         const inventoryDetails = controlClassification(control, paramIndex(paramSet?.params ?? []));
-        return { ...control, tests, linkedFindings, scopeYears, inventoryDetails, ...projectControlStatus(scopeYears.includes(currentYear), currentYear) };
+        const planDraft = await this.planDraftAssignment(id, currentYear);
+        return { ...control, tests, linkedFindings, scopeYears, inventoryDetails, planDraft, ...projectControlStatus(scopeYears.includes(currentYear), currentYear) };
+    }
+
+    /**
+     * Seçili yılın henüz uygulanmamış yıllık plan taslağındaki kalem (Excel içe aktarma veya plan ekranıyla
+     * atanan kontrolcüler). Kontrolcüler plan onaylanıp uygulanınca dönem kontrolüne geçer; o zamana kadar
+     * kontrol detayında "taslak" olarak gösterilir ki içe aktarılan atama kayıp sanılmasın.
+     */
+    private async planDraftAssignment(controlId: string, year: number) {
+        const item = await this.prisma.annualPlanDraftItem.findFirst({
+            where: { controlId, draft: { year, status: { not: 'APPLIED' } } },
+            select: { inScope: true, assigneeId: true, secondControllerId: true, draft: { select: { status: true } } },
+        });
+        if (!item) return null;
+        const ids = [item.assigneeId, item.secondControllerId].filter((x): x is string => !!x);
+        const users = ids.length
+            ? await this.prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, firstName: true, lastName: true, department: true } })
+            : [];
+        const byId = new Map(users.map(u => [u.id, u]));
+        return {
+            year, status: item.draft.status, inScope: item.inScope,
+            assignee: item.assigneeId ? byId.get(item.assigneeId) ?? null : null,
+            secondController: item.secondControllerId ? byId.get(item.secondControllerId) ?? null : null,
+        };
     }
 
     /**
@@ -857,7 +881,16 @@ export class ControlsService {
         const personAnd = [personFieldWhere('assigneeId', assigneeIds || assigneeId, currentUserId), personFieldWhere('secondControllerId', secondControllerIds, currentUserId)].filter(Boolean);
         if (personAnd.length) where.AND = personAnd;
         if (findingStatus) where.findingStatus = findingStatus;
-        if (year && year !== 'all') where.year = parseInt(year, 10);
+        if (year && year !== 'all') {
+            const selectedYear = Number(year);
+            if (!Number.isInteger(selectedYear) || selectedYear < 2000 || selectedYear > 2100) {
+                throw new BadRequestException('Geçersiz kontrol testi yılı.');
+            }
+            where.AND = [...(where.AND || []), { OR: [
+                { year: selectedYear },
+                { year: null, plannedDate: { gte: new Date(selectedYear, 0, 1), lt: new Date(selectedYear + 1, 0, 1) } },
+            ] }];
+        }
         if (month) {
             const filterYear = year && year !== 'all' ? parseInt(year, 10) : new Date().getFullYear();
             const filterMonth = parseInt(month, 10);

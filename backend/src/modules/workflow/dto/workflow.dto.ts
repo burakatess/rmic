@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, IsDateString, IsNotEmpty } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, IsDateString, IsNotEmpty } from 'class-validator';
 
 export const ENTITY_TYPE_VALUES = ['CONTROL_TEST', 'FOLLOW_UP', 'FINDING', 'PERIOD_CONTROL', 'ACTION'] as const;
 export const ACTION_VALUES = ['START', 'COMPLETE', 'APPROVE', 'RETURN', 'REVERT', 'CANCEL', 'REOPEN', 'WITHDRAW'] as const;
@@ -36,5 +36,18 @@ export class DeletionRequestDto {
 }
 
 export class DeletionDecisionDto {
+    @IsOptional() @IsString() @MaxLength(2000) reason?: string;
+}
+
+/** Toplu kontrol testi silme talebi ("seçilileri / tümünü sil"). */
+export class BulkTestDeletionRequestDto {
+    @IsArray() @ArrayMinSize(1) @ArrayMaxSize(5000) @IsString({ each: true }) @MaxLength(64, { each: true }) ids: string[];
+    @IsString() @IsNotEmpty() @MaxLength(2000) reason: string;
+}
+
+/** Bekleyen kontrol testi silme taleplerine toplu karar. */
+export class BulkTestDeletionDecisionDto {
+    @IsArray() @ArrayMinSize(1) @ArrayMaxSize(5000) @IsString({ each: true }) @MaxLength(64, { each: true }) ids: string[];
+    @IsBoolean() approve: boolean;
     @IsOptional() @IsString() @MaxLength(2000) reason?: string;
 }

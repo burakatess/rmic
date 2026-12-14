@@ -239,8 +239,8 @@ describe('E2E — BTİK yıllık planlama: 24 iş senaryosu', () => {
     ];
 
     it('S10 — Excel ile toplu kontrol ekleme (önizleme → onay → kayıt → rapor)', async () => {
-        // Bu test ortamında ALAN/TUR parametresi tanımlı değil → zorunlu alan kontrolü için iki kategori ekle
-        await http().post(`/controls/planning/years/${Y2}/params`).set(as('mgr')).send({ group: 'ALAN', code: 'ALN01', name: 'Yedekleme' }).expect(201);
+        // Varsayılan sette örnek ALAN kodları (ALN01–ALN10) gelir (2026-12-05); kuruma özgü yeni bir kategori ekle
+        await http().post(`/controls/planning/years/${Y2}/params`).set(as('mgr')).send({ group: 'ALAN', code: 'ALN90', name: 'Yedekleme' }).expect(201);
         // Parametre seti tanımlıyken geçersiz kod formdan da reddedilir (S2'nin olumsuz yolu)
         const bad = await http().post('/controls').set(as('mgr')).send({ description: 'x', frequency: 'MONTHLY', priorityCode: 'YOK_BOYLE' }).expect(400);
         expect(JSON.stringify(bad.body)).toContain('Geçersiz planlama değeri');

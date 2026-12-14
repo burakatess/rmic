@@ -322,7 +322,7 @@ function NewControlForm() {
 
                                 <div className="col-span-2">
                                     <p className="text-[11px] text-slate-400 bg-slate-50 border border-slate-100 rounded-xl px-4 py-2.5">
-                                        Kapsam yılı seçimi kaldırıldı — kontrolü oluşturduktan sonra <Link href="/controls/annual-plan" className="text-emerald-600 hover:underline font-semibold">Yıllık Plan</Link> sayfasından yıllık kapsama alın.
+                                        Kapsam yılı seçimi kaldırıldı — kontrolü oluşturduktan sonra <Link href="/controls/planning/calendar" className="text-emerald-600 hover:underline font-semibold">Takvim</Link> sayfasından yıllık kapsama alın.
                                     </p>
                                 </div>
 
@@ -347,7 +347,7 @@ function NewControlForm() {
                         <span className="text-xl">🧮</span>
                         <div>
                             <h3 className="font-extrabold text-sm text-slate-800 uppercase tracking-wider">BÖLÜM 3B: PLANLAMA NİTELİKLERİ</h3>
-                            <p className="text-xs text-slate-400 mt-0.5">Sınıflandırma, süre, ikinci kontrolcü ihtiyacı ve geçerlilik — iş yükü ve kapasite hesaplarına girer</p>
+                            <p className="text-xs text-slate-400 mt-0.5">Sınıflandırma, süre ve ikinci kontrolcü ihtiyacı — iş yükü ve kapasite hesaplarına girer</p>
                         </div>
                     </div>
                     <div className="p-6">

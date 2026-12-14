@@ -764,6 +764,11 @@ class ApiClient {
         return this.request(`/controls/annual-plan/${year}/draft/items${buildQuery(scopeParams)}`, { method: 'POST', body: data });
     }
 
+    /** Spec 5.4 — envanterden yıllık planlama kayıtları (test üretmez, idempotent). */
+    async generateAnnualPlanFromInventory(year: number) {
+        return this.request<{ created: number; alreadyPlanned: number; withAssignments: number; year: number }>(`/controls/annual-plan/${year}/generate-from-inventory?scope=ORG`, { method: 'POST' });
+    }
+
     async bulkAnnualPlanDraftAction(year: number, data: {
         controlIds: string[]; action: 'ADD' | 'REMOVE' | 'ASSIGN'; frequency?: string; selectedMonths?: string[];
         assigneeId?: string; secondControllerId?: string; onlyMissing?: boolean; dryRun?: boolean; expectedRevision: number;
@@ -845,6 +850,14 @@ class ApiClient {
     }
     async requestDeletion(entityType: DeletionRequestRow['type'], entityId: string, reason: string) {
         return this.request<{ requested: boolean; message: string }>(`/deletion-requests`, { method: 'POST', body: { entityType, entityId, reason } });
+    }
+    /** Toplu kontrol testi silme talebi (seçili ya da filtredeki tüm testler; tek gerekçe, yönetici onayına gider). */
+    async requestBulkTestDeletion(ids: string[], reason: string) {
+        return this.request<{ requested: number; skipped: number; message: string }>(`/deletion-requests/bulk/control-tests`, { method: 'POST', body: { ids, reason } });
+    }
+    /** Bekleyen kontrol testi silme taleplerine toplu karar (yönetici; kendi talepleri atlanır). */
+    async decideBulkTestDeletion(ids: string[], approve: boolean, reason?: string) {
+        return this.request<{ deleted?: number; rejected?: number; skippedOwn: number; skipped: number }>(`/deletion-requests/bulk/control-tests/decide`, { method: 'POST', body: { ids, approve, ...(reason?.trim() ? { reason: reason.trim() } : {}) } });
     }
     /** Talep eden, silme talebini karar verilmeden önce geri çeker (not isteğe bağlı). */
     async withdrawDeletion(entityType: DeletionRequestRow['type'], entityId: string, note?: string) {
