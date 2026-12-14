@@ -1,18 +1,35 @@
 import { LOGIN_SHORTCUTS } from '@/lib/login-shortcuts';
 
-const LOCAL_HOSTS = new Set(['localhost:3000', '127.0.0.1:3000', '[::1]:3000']);
 const NO_CACHE = { 'Cache-Control': 'no-store' };
+const DOCKER_AUTH_URL = 'http://backend:3001/api/auth/login';
+
+/** Yalnız bu sunucunun kendi portundaki yerel adresler (Docker: 3000, doğrulama yığını: PORT). */
+function isLocalHost(host: string): boolean {
+    const port = process.env.PORT || '3000';
+    return ['localhost', '127.0.0.1', '[::1]'].some(name => host === `${name}:${port}`);
+}
+
+/** Kimlik doğrulama adresi: Docker iç ağındaki arka uç ya da bu bilgisayardaki (loopback) arka uç. */
+function isAllowedAuthUrl(value: string | undefined): value is string {
+    if (!value) return false;
+    if (value === DOCKER_AUTH_URL) return true;
+    try {
+        const url = new URL(value);
+        return url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname)
+            && url.pathname === '/api/auth/login' && !url.search && !url.username && !url.password;
+    } catch { return false; }
+}
 
 export async function POST(request: Request) {
     const host = request.headers.get('host');
-    if (!host || !LOCAL_HOSTS.has(host) || request.headers.get('origin') !== `http://${host}`
+    if (!host || !isLocalHost(host) || request.headers.get('origin') !== `http://${host}`
         || request.headers.get('sec-fetch-site') !== 'same-origin') {
         return Response.json({ message: 'Hızlı giriş yalnızca bu bilgisayarda kullanılabilir.' }, { status: 403, headers: NO_CACHE });
     }
 
     const authUrl = process.env.LOCAL_SHORTCUT_AUTH_URL;
     const password = process.env.LOCAL_SHORTCUT_PASSWORD;
-    if (authUrl !== 'http://backend:3001/api/auth/login' || !password) {
+    if (!isAllowedAuthUrl(authUrl) || !password) {
         return Response.json({ message: 'Hızlı giriş bu kurulumda etkin değil.' }, { status: 404, headers: NO_CACHE });
     }
 
